@@ -47,6 +47,16 @@ export function soilTexture(repeat = 14) {
   return finish(canvas, repeat, repeat);
 }
 
+// 砕石（敷地に敷いた、灰色の砂利）
+export function gravelTexture(repeat = 1) {
+  const [canvas, ctx] = canvasOf(256, 256);
+  const rnd = seeded(47);
+  ctx.fillStyle = '#9c978c'; ctx.fillRect(0, 0, 256, 256);
+  speckle(ctx, 256, rnd, 300, ['rgba(130,125,115,0.35)', 'rgba(175,170,160,0.3)'], 4, 16);
+  speckle(ctx, 256, rnd, 2200, ['rgba(90,87,80,0.55)', 'rgba(205,200,190,0.5)', 'rgba(120,112,100,0.5)', 'rgba(230,226,216,0.4)'], 0.8, 2.6);
+  return finish(canvas, repeat, repeat);
+}
+
 // アスファルト
 export function asphaltTexture(repeatX = 10, repeatY = 5) {
   const [canvas, ctx] = canvasOf(256, 256);

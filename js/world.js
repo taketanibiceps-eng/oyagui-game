@@ -94,6 +94,17 @@ export const BLOCKS = [
   { id: 'tank', level: 'ground', x0: 0, x1: 2.4, z0: 8, z1: 9.5 },
   { id: 'bench', level: 'ground', x0: 10.9, x1: 12.1, z0: 8.4, z1: 8.85 },
   { id: 'stock', level: 'ground', x0: 13.0, x1: 14.9, z0: 8.2, z1: 9.0 },
+  { id: 'generator', level: 'ground', x0: 3.3, x1: 4.7, z0: 12.15, z1: 12.85 },      // 発電機
+  { id: 'piperack', level: 'ground', x0: 10.0, x1: 14.0, z0: -11.45, z1: -10.55 },    // 単管パイプの置き場
+  { id: 'sandbags', level: 'ground', x0: 6.95, x1: 8.05, z0: -12.05, z1: -10.95 },    // 土のうのパレット
+  { id: 'flexbags', level: 'ground', x0: 15.1, x1: 17.3, z0: -13.2, z1: -11.1 },      // フレコンバッグ
+  { id: 'drums', level: 'ground', x0: -18.95, x1: -17.65, z0: 10.7, z1: 11.9 },       // ドラム缶
+  { id: 'barrow', level: 'ground', x0: -11.2, x1: -9.8, z0: 10.3, z1: 10.9 },         // 一輪車
+  { id: 'conestack', level: 'ground', x0: -11.7, x1: -11.3, z0: 8.4, z1: 8.8 },       // 重ねたカラーコーン
+  { id: 'keitruck', level: 'ground', x0: -0.74, x1: 0.74, z0: -13.4, z1: -10.0 },     // 軽トラック
+  { id: 'light1', level: 'ground', x0: 2.9, x1: 3.5, z0: -8.5, z1: -7.9 },            // 投光器
+  { id: 'light2', level: 'ground', x0: 18.7, x1: 19.3, z0: 7.6, z1: 8.2 },
+  { id: 'light3', level: 'ground', x0: 7.9, x1: 8.5, z0: 12.3, z1: 12.9 },
   { id: 'sump', level: 'pit', x0: 4.5, x1: 5.4, z0: 3.4, z1: 4.3 },                  // 釜場（水を集める所）
   { id: 'heap', level: 'pit', x0: 16.3, x1: 17.6, z0: -6.4, z1: -5.1 },              // 残土の山
   { id: 'hoe', level: 'pit', x0: HOE.x - 1.2, x1: HOE.x + 1.2, z0: HOE.z - 1.2, z1: HOE.z + 1.2 },

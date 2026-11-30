@@ -17,10 +17,10 @@ async function tryLoad(name) {
 }
 
 export async function loadModels() {
-  const [people, hoe, tools, props] = await Promise.all([tryLoad('people'), tryLoad('hoe'), tryLoad('tools'), tryLoad('props')]);
+  const [people, hoe, tools, props, props2] = await Promise.all([tryLoad('people'), tryLoad('hoe'), tryLoad('tools'), tryLoad('props'), tryLoad('props2')]);
   // 場内の物（バン・詰所・トイレ・ゲート・掲示板・ダンプ・H形鋼）。名前 → 模型
   const propMap = new Map();
-  if (props) for (const child of [...props.children]) propMap.set(child.name, child);
+  for (const file of [props, props2]) if (file) for (const child of [...file.children]) propMap.set(child.name, child);
   const toolMap = new Map();
   if (tools) for (const child of [...tools.children]) if (child.name.startsWith('Tool_')) toolMap.set(child.name.slice(5), child);
   const iconMap = new Map([...toolMap].filter(([id]) => id !== 'bench'));   // 作業台は道具ではないので、絵は作らない

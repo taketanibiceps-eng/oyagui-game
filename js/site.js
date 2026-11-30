@@ -6,7 +6,7 @@ import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, BARRIERS, CAR_ROUTE, STOP_MARKS, TOOL_SPOT, WALE, HOE } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
-import { soilTexture, labelPlane } from './textures.js';
+import { soilTexture, gravelTexture, asphaltTexture, labelPlane } from './textures.js';
 
 const FONT = '"Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif';
 
@@ -447,10 +447,100 @@ export function buildSite(props = new Map()) {
       m.rotation.x = -Math.PI / 2; m.position.set((RAMP.x0 + SITE.x0 + 4.5) / 2, 0.012, (RAMP.z0 + RAMP.z1) / 2 + dz); g.add(m);
     }
     // 場外の道路（ゲートの外）
-    const road = new THREE.MeshLambertMaterial({ color: 0x55585c });
+    const road = new THREE.MeshLambertMaterial({ map: asphaltTexture(2, 30) });
     const r = new THREE.Mesh(new THREE.PlaneGeometry(7, 2 * 58), road); r.rotation.x = -Math.PI / 2; r.position.set(SITE.x0 - 5.5, 0.008, 0); g.add(r);
     const lineMat = new THREE.MeshLambertMaterial({ color: 0xe9e9e4 });
     for (let z = -56; z < 56; z += 6) { const l = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 3), lineMat); l.rotation.x = -Math.PI / 2; l.position.set(SITE.x0 - 5.5, 0.012, z); g.add(l); }
+  }
+
+  // ---- 地上の見た目：砕石の敷地、水たまり、資材と機材、電柱と電線、掲示、場外の建物と木 ----
+  {
+    // 詰所と車のまわり（北西）は、砕石を敷いてある
+    const gravel = new THREE.MeshLambertMaterial({ map: gravelTexture(1) });
+    flat(SITE.x0 + 0.1, RAMP.x0 - 0.7, SITE.z0 + 0.1, CAR_ROUTE.z0, 0.006, gravel, 3);
+    flat(RAMP.x0 - 0.7, 3.4, SITE.z0 + 0.1, -8.3, 0.006, gravel, 3);          // 軽トラックを止めてある所まで
+    // 水たまり
+    const water = new THREE.MeshPhongMaterial({ color: 0x5b6a74, transparent: true, opacity: 0.62, shininess: 90, specular: 0xbfd4e2 });
+    for (const [x, z, rx, rz, ry] of [[-15.0, 3.6, 1.2, 0.65, 0.3], [-2.4, 9.7, 0.85, 0.5, -0.5], [17.6, 11.2, 0.7, 0.42, 0.9], [-11.5, -0.4, 0.9, 0.4, 0.1], [1.5, -6.2, 0.75, 0.45, -0.2]]) {
+      const p = new THREE.Mesh(new THREE.CircleGeometry(1, 18), water);
+      p.rotation.x = -Math.PI / 2; p.rotation.z = ry; p.scale.set(rx, rz, 1); p.position.set(x, 0.009, z); p.userData.keep = true; g.add(p);
+    }
+    // 資材と機材（模型が無い物は、箱で場所だけ示す）
+    const steelGrey = new THREE.MeshLambertMaterial({ color: 0x9aa0a6 });
+    const prop = (name, id, ry = 0, fallbackH = 0.8, mat = steelGrey) => {
+      const b = blockOf(id);
+      if (!put(name, b.cx, b.cz, ry)) box(b.x1 - b.x0, fallbackH, b.z1 - b.z0, mat, b.cx, fallbackH / 2, b.cz, true);
+      return b;
+    };
+    prop('Generator', 'generator', 0, 0.95, M.yellow);
+    prop('PipeRack', 'piperack', 0, 0.9);
+    prop('SandbagPallet', 'sandbags', 0, 0.7, M.office);
+    { const b = blockOf('flexbags'); for (const [dx, dz, ry] of [[-0.55, 0.5, 0.1], [0.6, 0.5, -0.15], [0.0, -0.55, 0.4]]) if (!put('FlexBag', b.cx + dx, b.cz + dz, ry)) box(1, 1, 1, M.office, b.cx + dx, 0.5, b.cz + dz, true); }
+    { const b = blockOf('drums'); for (const [dx, dz] of [[-0.31, -0.28], [0.31, -0.28], [0.0, 0.28]]) if (!put('Drum', b.cx + dx, b.cz + dz)) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.9, 12), M.tank); c.position.set(b.cx + dx, 0.45, b.cz + dz); c.castShadow = true; g.add(c); } }
+    prop('Wheelbarrow', 'barrow', 0.25, 0.5);
+    prop('ConeStack', 'conestack', 0, 1.1, M.cone);
+    prop('KeiTruck', 'keitruck', 0, 1.6, M.car);
+    prop('Floodlight', 'light1', Math.PI / 4, 2.0, M.yellow);          // 掘削の北西の角から、掘削を照らす
+    prop('Floodlight', 'light2', -Math.PI * 0.75, 2.0, M.yellow);      // 南東から
+    prop('Floodlight', 'light3', Math.PI, 2.0, M.yellow);              // 作業台を照らす
+    // 仮設の電柱（南の仮囲いぞい）と電線。分電盤へ引き込む
+    const POLES = [-17, -5.5, 6, 17.5]; const PZ = SITE.z1 - 0.55; const PH = 5.6;
+    for (const x of POLES) if (!put('Pole', x, PZ, Math.PI)) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 6, 8), steelGrey); c.position.set(x, 3, PZ); c.castShadow = true; g.add(c); box(1.2, 0.08, 0.08, steelGrey, x, PH, PZ); }
+    const wire = new THREE.MeshLambertMaterial({ color: 0x2b2d31 });
+    const cable = (a, b, sag) => {
+      const mid = new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - sag, (a[2] + b[2]) / 2);
+      const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(...a), mid, new THREE.Vector3(...b)]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.012, 4, false), wire));
+    };
+    for (let i = 0; i + 1 < POLES.length; i++) for (const dx of [-0.5, 0, 0.5]) cable([POLES[i] + dx, PH + 0.12, PZ], [POLES[i + 1] + dx, PH + 0.12, PZ], 0.55);
+    const pn = blockOf('panel');
+    cable([POLES[2], PH - 0.4, PZ], [pn.cx, 1.75, pn.cz], 0.5);            // 分電盤への引き込み
+    // 仮囲いの掲示
+    const banner = (text, w, h, x, y, z, ry, bg, fg) => { const p = labelPlane(text, { width: w, height: h, bg, fg }); p.position.set(x, y, z); p.rotation.y = ry; p.userData.keep = true; g.add(p); };
+    banner('安全第一', 3.2, 0.62, 4.6, 1.45, SITE.z0 + 0.012, 0, '#ffffff', '#17964f');
+    banner('関係者以外立入禁止', 2.2, 0.36, SITE.x0 + 0.012, 1.5, CAR_ROUTE.z1 + 5.0, Math.PI / 2, '#ffffff', '#d8281e');
+    banner('出入口　一時停止', 1.9, 0.36, SITE.x0 + 0.012, 1.5, CAR_ROUTE.z0 - 5.0, Math.PI / 2, '#f6c21c', '#1a1a1a');
+
+    // 場外：遠くの建物（窓の模様）、木、道路ぞいの電柱
+    const windowMap = canvasTexture(64, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#5d7389';
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) ctx.fillRect(6 + i * 32, 8 + j * 32, 20, 16);
+    });
+    const walls = [0xc9cdd2, 0xd9d2c4, 0xb9c3cc, 0xcfc7bd].map((c) => new THREE.MeshLambertMaterial({ map: windowMap, color: c }));
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0x8d9399 });
+    const building = (x, z, w, d, h, k) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const face = Math.floor(i / 4);                       // 0,1＝東西の面、2,3＝上下、4,5＝南北の面
+        const wide = face < 2 ? d : w;
+        if (face === 2 || face === 3) uv.setXY(i, 0.02, 0.02); else uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(wide / 7)), uv.getY(i) * Math.max(1, Math.round(h / 6.5)));
+      }
+      const m = new THREE.Mesh(geo, walls[k % walls.length]); m.position.set(x, h / 2, z); g.add(m);
+      box(w + 0.4, 0.5, d + 0.4, roofMat, x, h + 0.25, z);
+    };
+    const rnd = seeded(77);
+    const lots = [];
+    for (let x = -44; x <= 46; x += 13) { lots.push([x, -36 - rnd() * 10]); lots.push([x + 4, 34 + rnd() * 10]); }
+    for (let z = -22; z <= 24; z += 14) { lots.push([40 + rnd() * 10, z]); lots.push([-44 - rnd() * 8, z + 5]); }
+    lots.forEach(([x, z], i) => building(x, z, 9 + rnd() * 8, 9 + rnd() * 7, 9 + rnd() * 22, i));
+    const trunk = new THREE.MeshLambertMaterial({ color: 0x6b4f35 }); const leaf = new THREE.MeshLambertMaterial({ color: 0x3f7f47 }); const leaf2 = new THREE.MeshLambertMaterial({ color: 0x57944f });
+    const tree = (x, z, h, mat) => {
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, h * 0.5, 6), trunk); t.position.set(x, h * 0.25, z); g.add(t);
+      const c = new THREE.Mesh(new THREE.IcosahedronGeometry(h * 0.27, 0), mat); c.scale.y = 1.3; c.position.set(x, h * 0.72, z); g.add(c);
+    };
+    for (let x = -18; x <= 19; x += 6.2) { tree(x + rnd() * 2, SITE.z0 - 3.5 - rnd() * 2, 4.6 + rnd() * 2.2, rnd() < 0.5 ? leaf : leaf2); tree(x + 2 + rnd() * 2, SITE.z1 + 3.5 + rnd() * 2, 4.6 + rnd() * 2.2, rnd() < 0.5 ? leaf : leaf2); }
+    for (let z = -12; z <= 13; z += 6.5) tree(SITE.x1 + 3.5 + rnd() * 2, z + rnd() * 2, 4.6 + rnd() * 2.2, rnd() < 0.5 ? leaf : leaf2);
+    const pole = new THREE.MeshLambertMaterial({ color: 0x8b8f93 });
+    const RX = SITE.x0 - 9.4;                                   // 道路の向こうがわ
+    const tops = [];
+    for (let z = -42; z <= 42; z += 14) {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 9, 8), pole); c.position.set(RX, 4.5, z); g.add(c);
+      box(0.1, 0.1, 1.6, pole, RX, 8.3, z);
+      tops.push(z);
+    }
+    for (let i = 0; i + 1 < tops.length; i++) for (const dz of [-0.6, 0.6]) cable([RX, 8.4, tops[i] + dz], [RX, 8.4, tops[i + 1] + dz], 0.7);
   }
 
   // ---- 掘削のふちの手すりと、カラーコーン ----
