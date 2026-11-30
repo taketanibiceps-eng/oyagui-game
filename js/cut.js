@@ -30,6 +30,8 @@ export function createCut() {
     progress: 0,
     get stopped() { return c.phase === 'spin' && spin <= 0; },
     cutLine: () => c.pos + (c.mark === null ? 0 : c.mark),
+    // 丸のこを切る線に当てているか（クランプで止めてから。測って線を引く間は、わきに置いたまま）
+    get sawReady() { return c.phase !== 'setup' || c.clamped; },
     // 今やる手順：mark（測って線を引く）→ hatch（斜線）→ move（板を動かす）→ clamp → stance（立ち位置）→ start
     get step() {
       if (c.mark === null) return 'mark';

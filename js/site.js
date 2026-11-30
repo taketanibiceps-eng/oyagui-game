@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
-import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, BARRIERS, STOP_MARKS, TOOL_SPOT } from './world.js';
+import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, BARRIERS, CAR_ROUTE, STOP_MARKS, TOOL_SPOT } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
 import { soilTexture, labelPlane } from './textures.js';
@@ -92,8 +92,20 @@ function mergeStatic(group) {
   return out;
 }
 
-export function buildSite() {
+// props：場内の物の模型（名前 → 模型）。無い物は、箱で組んだ仮の形にする
+export function buildSite(props = new Map()) {
   const g = new THREE.Group();
+  // 模型を、その場所に置く（影を落とす。まとめずに、そのまま残す）
+  const put = (name, x, z, ry = 0) => {
+    if (!props.has(name)) return false;
+    const m = props.get(name).clone(true);
+    m.position.set(x, 0, z); m.rotation.y = ry;
+    m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    m.userData.keep = true;
+    g.add(m);
+    return true;
+  };
+  const blockOf = (id) => { const b = BLOCKS.find((k) => k.id === id); return { ...b, cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2 }; };
   const M = {
     soil: new THREE.MeshLambertMaterial({ map: soilTexture(1) }),
     pitSoil: new THREE.MeshLambertMaterial({ map: soilTexture(1), color: 0xb9a48c }),
@@ -237,16 +249,20 @@ export function buildSite() {
   {
     const b = BLOCKS.find((k) => k.id === 'office');
     const cx = (b.x0 + b.x1) / 2; const cz = (b.z0 + b.z1) / 2; const w = b.x1 - b.x0; const d = b.z1 - b.z0;
-    box(w, 2.5, d, M.office, cx, 1.25, cz, true);
-    box(w + 0.3, 0.12, d + 0.3, M.roof, cx, 2.56, cz, true);
-    box(0.9, 1.9, 0.06, M.door, cx + 1.4, 0.95, b.z1 + 0.03);
-    box(1.6, 0.9, 0.06, M.glass, cx - 0.9, 1.5, b.z1 + 0.03);
-    const sign = labelPlane('詰所', { width: 1.2, height: 0.42, bg: '#14254a', fg: '#ffffff' });
-    sign.position.set(cx - 0.9, 2.2, b.z1 + 0.04); sign.userData.keep = true; g.add(sign);
+    const model = put('Office', cx, cz);
+    if (!model) {
+      box(w, 2.5, d, M.office, cx, 1.25, cz, true);
+      box(w + 0.3, 0.12, d + 0.3, M.roof, cx, 2.56, cz, true);
+      box(0.9, 1.9, 0.06, M.door, cx + 1.4, 0.95, b.z1 + 0.03);
+      box(1.6, 0.9, 0.06, M.glass, cx - 0.9, 1.5, b.z1 + 0.03);
+    }
+    const sign = labelPlane('詰所', model ? { width: 0.86, height: 0.27, bg: '#ffffff', fg: '#14254a' } : { width: 1.2, height: 0.42, bg: '#14254a', fg: '#ffffff' });
+    if (model) sign.position.set(cx - 0.1, 1.9, b.z1 + 0.035); else sign.position.set(cx - 0.9, 2.2, b.z1 + 0.04);
+    sign.userData.keep = true; g.add(sign);
   }
 
-  // ---- 車（装備と腰道具を積んである。横の戸が開いている）----
-  {
+  // ---- 車（装備と腰道具を積んである）。バンの模型があれば main.js が置く（バックドアを動かすため）。無ければ、箱で組む ----
+  if (!props.has('Van')) {
     const c = BLOCKS.find((k) => k.id === 'car');
     const cx = (c.x0 + c.x1) / 2; const cz = (c.z0 + c.z1) / 2;
     box(4.1, 0.85, 1.7, M.car, cx, 0.72, cz, true);                 // 車体の下半分
@@ -300,12 +316,54 @@ export function buildSite() {
     box(0.05, 0.66, 0.05, M.fenceBase, (s.x0 + s.x1) / 2, 0.33, s.z1);
   }
 
-  // ---- 仮囲い ----
+  // ---- 仮囲い（白い鋼板のパネル。50cmごとに継ぎ目）----
   {
     const H = 2.0;
-    box(SITE.x1 - SITE.x0, H, 0.06, M.fence, 0, H / 2, SITE.z0 - 0.03); box(SITE.x1 - SITE.x0, H, 0.06, M.fence, 0, H / 2, SITE.z1 + 0.03);
-    box(0.06, H, SITE.z1 - SITE.z0, M.fence, SITE.x0 - 0.03, H / 2, 0); box(0.06, H, SITE.z1 - SITE.z0, M.fence, SITE.x1 + 0.03, H / 2, 0);
+    const panelMat = (len) => new THREE.MeshLambertMaterial({ map: canvasTexture(64, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#f1f1ec'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#d3d5d2'; ctx.fillRect(0, 0, 3, h); ctx.fillRect(w / 2, 0, 2, h);
+      ctx.fillStyle = '#c2c5c4'; ctx.fillRect(0, h - 5, w, 5);
+    }, Math.max(1, Math.round(len / 1.0)), 1) });
+    const fenceX = (len, x, z) => box(len, H, 0.06, panelMat(len), x, H / 2, z);      // 東西に長い面
+    const fenceZ = (len, x, z) => { const m = box(0.06, H, len, panelMat(len), x, H / 2, z); return m; };   // 南北に長い面
+    fenceX(SITE.x1 - SITE.x0, 0, SITE.z0 - 0.03); fenceX(SITE.x1 - SITE.x0, 0, SITE.z1 + 0.03);
+    // 西：車両通路の所は、出入口（パネルゲート）のぶん開ける
+    const gz = (CAR_ROUTE.z0 + CAR_ROUTE.z1) / 2; const g0 = gz - 3.5; const g1 = gz + 3.5;      // ゲート（柱とたたんだパネルを入れて、全長7.2m）
+    fenceZ(g0 - SITE.z0, SITE.x0 - 0.03, (SITE.z0 + g0) / 2); fenceZ(SITE.z1 - g1, SITE.x0 - 0.03, (g1 + SITE.z1) / 2);
+    fenceZ(SITE.z1 - SITE.z0, SITE.x1 + 0.03, 0);
+    if (!put('Gate', SITE.x0, (CAR_ROUTE.z0 + CAR_ROUTE.z1) / 2)) for (const z of [CAR_ROUTE.z0, CAR_ROUTE.z1]) box(0.2, 3.0, 0.2, M.fenceBase, SITE.x0, 1.5, z, true);
     box(SITE.x1 - SITE.x0, 0.12, 0.12, M.fenceBase, 0, 0.06, SITE.z0 + 0.06); box(SITE.x1 - SITE.x0, 0.12, 0.12, M.fenceBase, 0, 0.06, SITE.z1 - 0.06);
+  }
+
+  // ---- 場内の物：仮設トイレ、安全掲示板、ダンプ、H形鋼の置き場 ----
+  {
+    const t = blockOf('toilet');
+    if (!put('Toilet', t.cx, t.cz)) box(0.9, 2.3, 0.9, M.office, t.cx, 1.15, t.cz, true);
+    const bd = blockOf('board');
+    if (!put('Board', bd.cx, bd.cz)) { box(2.4, 1.2, 0.05, M.fence, bd.cx, 1.5, bd.cz, true); for (const dx of [-1.0, 1.0]) box(0.06, 2.1, 0.06, M.fenceBase, bd.cx + dx, 1.05, bd.cz); }
+    // 掲示板の字（板は模型、字はここで付ける）
+    const note = (text, w, h, y, bg, fg) => { const p = labelPlane(text, { width: w, height: h, bg, fg }); p.position.set(bd.cx, y, bd.cz + 0.06); p.userData.keep = true; g.add(p); };
+    note('安全掲示板', 2.3, 0.18, 2.0, '#17964f', '#ffffff');
+    note('本日の作業　横矢板入れ', 2.0, 0.26, 1.62, '#ffffff', '#14254a');
+    note('重機の旋回範囲に入らない', 2.0, 0.22, 1.3, '#ffffff', '#d8281e');
+    note('昇降階段・安全通路を使う', 2.0, 0.22, 1.05, '#ffffff', '#14254a');
+    const d = blockOf('dump');
+    if (!put('Dump', d.cx, d.cz)) { box(3.4, 1.2, 2.0, M.store, d.cx + 0.9, 1.4, d.cz, true); box(1.6, 1.8, 2.0, M.car, d.cx - 1.8, 1.3, d.cz, true); }
+    const hb = blockOf('hbeams');
+    if (!put('Hbeams', hb.cx, hb.cz)) box(6, 0.6, 0.9, M.steel, hb.cx, 0.4, hb.cz, true);
+    // 車両通路：ゲートの内と外に敷いた鉄板と、タイヤの跡
+    const plate = new THREE.MeshLambertMaterial({ color: 0x4a4f55 });
+    for (let k = 0; k < 4; k++) box(1.5, 0.022, 3.0, plate, SITE.x0 - 1.6 + k * 1.52, 0.011, (CAR_ROUTE.z0 + CAR_ROUTE.z1) / 2);
+    const track = new THREE.MeshLambertMaterial({ color: 0x6f5f4c, transparent: true, opacity: 0.55 });
+    for (const dz of [-0.85, 0.85]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(RAMP.x0 - (SITE.x0 + 4.5), 0.42), track);
+      m.rotation.x = -Math.PI / 2; m.position.set((RAMP.x0 + SITE.x0 + 4.5) / 2, 0.012, (RAMP.z0 + RAMP.z1) / 2 + dz); g.add(m);
+    }
+    // 場外の道路（ゲートの外）
+    const road = new THREE.MeshLambertMaterial({ color: 0x55585c });
+    const r = new THREE.Mesh(new THREE.PlaneGeometry(7, 2 * 58), road); r.rotation.x = -Math.PI / 2; r.position.set(SITE.x0 - 5.5, 0.008, 0); g.add(r);
+    const lineMat = new THREE.MeshLambertMaterial({ color: 0xe9e9e4 });
+    for (let z = -56; z < 56; z += 6) { const l = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 3), lineMat); l.rotation.x = -Math.PI / 2; l.position.set(SITE.x0 - 5.5, 0.012, z); g.add(l); }
   }
 
   // ---- 掘削のふちの手すりと、カラーコーン ----

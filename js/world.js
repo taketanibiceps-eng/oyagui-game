@@ -71,7 +71,11 @@ export const BLOCKS = [
   { id: 'foreman', level: 'ground', x0: -10.8, x1: -10.2, z0: -8.0, z1: -7.4 },
   { id: 'crew1', level: 'ground', x0: -12.3, x1: -11.7, z0: -6.5, z1: -5.9 },
   { id: 'crew2', level: 'ground', x0: -9.6, x1: -9.0, z0: -7.7, z1: -7.1 },
-  { id: 'car', level: 'ground', x0: -7.6, x1: -3.4, z0: -11.4, z1: -9.6 },
+  { id: 'car', level: 'ground', x0: -6.4, x1: -4.6, z0: -14.3, z1: -9.6 },          // バン（後ろが南。バックドアを開けて装備を出す）
+  { id: 'toilet', level: 'ground', x0: -12.65, x1: -11.75, z0: -13.0, z1: -12.1 },    // 仮設トイレ
+  { id: 'board', level: 'ground', x0: -11.0, x1: -8.6, z0: -14.0, z1: -13.8 },        // 安全掲示板
+  { id: 'dump', level: 'ground', x0: -18.3, x1: -12.9, z0: -2.05, z1: 0.05 },         // ダンプ（車両通路で待っている）
+  { id: 'hbeams', level: 'ground', x0: -7.0, x1: -1.0, z0: 11.8, z1: 12.8 },          // H形鋼の置き場
   { id: 'store', level: 'ground', x0: -18, x1: -12, z0: 7, z1: 9.4 },
   { id: 'panel', level: 'ground', x0: 6.2, x1: 6.8, z0: 10.9, z1: 11.3 },
   { id: 'tank', level: 'ground', x0: 0, x1: 2.4, z0: 8, z1: 9.5 },

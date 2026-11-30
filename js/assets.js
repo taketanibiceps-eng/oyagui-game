@@ -17,11 +17,14 @@ async function tryLoad(name) {
 }
 
 export async function loadModels() {
-  const [people, hoe, tools] = await Promise.all([tryLoad('people'), tryLoad('hoe'), tryLoad('tools')]);
+  const [people, hoe, tools, props] = await Promise.all([tryLoad('people'), tryLoad('hoe'), tryLoad('tools'), tryLoad('props')]);
+  // 場内の物（バン・詰所・トイレ・ゲート・掲示板・ダンプ・H形鋼）。名前 → 模型
+  const propMap = new Map();
+  if (props) for (const child of [...props.children]) propMap.set(child.name, child);
   const toolMap = new Map();
   if (tools) for (const child of [...tools.children]) if (child.name.startsWith('Tool_')) toolMap.set(child.name.slice(5), child);
   const iconMap = new Map([...toolMap].filter(([id]) => id !== 'bench'));   // 作業台は道具ではないので、絵は作らない
-  return { worker: people ? people.getObjectByName('Worker') : null, hoe, tools: toolMap, iconTools: iconMap };
+  return { worker: people ? people.getObjectByName('Worker') : null, hoe, tools: toolMap, iconTools: iconMap, props: propMap };
 }
 
 // 作業員。向きの決まり：+z が前。脚と腕は、付け根で前後に振れる
@@ -45,6 +48,7 @@ export function personFromModel(template, colors = {}) {
   const shinL = root.getObjectByName('Worker_ShinL'); const shinR = root.getObjectByName('Worker_ShinR');
   const foreL = root.getObjectByName('Worker_ForearmL'); const foreR = root.getObjectByName('Worker_ForearmR');
   const bend = (node, x) => { if (node) node.rotation.x = x; };
+  const box = new THREE.Box3();
   const person = {
     root,
     pose: null,
@@ -72,6 +76,13 @@ export function personFromModel(template, colors = {}) {
       else { armL.rotation.set(0, 0, 0); armR.rotation.set(0, 0, 0); bend(foreL, -0.12); bend(foreR, -0.12); }
     },
     place(x, y, z, facing) { root.position.set(x, y, z); if (facing !== undefined) root.rotation.y = Math.PI - facing; },
+    // 両手（ひじから先）のいちばん高い所と、その真ん中の位置。物を手の上にのせて運ぶときに使う。無ければ null
+    handsTop() {
+      if (!foreL || !foreR) return null;
+      root.updateMatrixWorld(true);
+      box.makeEmpty(); box.expandByObject(foreL); box.expandByObject(foreR);
+      return { x: (box.min.x + box.max.x) / 2, y: box.max.y, z: (box.min.z + box.max.z) / 2 };
+    },
     jointed: !!(shinL && foreL),
   };
   person.setPose(null);

@@ -7,7 +7,7 @@ import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, TOOL_SPOT, groundY, surfaceY, zo
 import { createWalker } from './walk.js';
 import { TOOLS, GEAR, CARRY_MAX, createInventory, judge, judgeGear, toolName } from './tools.js';
 import { BAY, createSoil, rectOf, pileId } from './soil.js';
-import { gapFor, fits, createBoardFit, boardQuality, KAKARI_OK, KAKARI_MIN, BOARD_H } from './board.js';
+import { gapFor, fits, createBoardFit, createBattens, boardQuality, KAKARI_OK, KAKARI_MIN, BOARD_H } from './board.js';
 import { createCut, STANCES } from './cut.js';
 import { finish1, score, formatTime, MISTAKE_SECONDS, EXTRA_SECONDS } from './score.js';
 import { createScene, webglAvailable } from './scene.js';
@@ -45,6 +45,8 @@ const HAND_HIT = 0.09;                           // 手のそばとみなす幅�
 const MEASURE_HOLD = 0.45;                       // スケールを当てて数字が出るまでの秒数
 const FILL_STROKE = 0.6;                         // 裏込め：スコップ1回ぶん
 const DEPTHS = ['deep', 'ok', 'shallow'];
+const VAN_LENGTH = 4.7;                          // バンの全長（m）
+const VAN_DOOR_OPEN = -1.5;                      // バックドアを上へ開ききったときの rotation.x
 const BOSS_RUN = 7;                             // 元請けが走ってくる距離（m）
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,8 +80,9 @@ async function boot() {
   let mode = 'walk';               // 'tbm'（朝の円陣）｜'walk'｜'work'（杭の間）｜'cut'（作業台）
   const walker = createWalker(START);
   // 縦桟木（左右に当てたか）、1次分の最下段への釘止め、1次分の緩んだくさび
-  const battens = { left: false, right: false };
-  const lap = { left: false, right: false };
+  const batten = createBattens(BOARDS_TOTAL);      // 縦桟木（3枚とも入れ終わってから止める）
+  const battens = batten.placed;
+  const lap = batten.lap;
   const old = { side: seed % 2 ? 'left' : 'right', hits: 0 };
 
   // 相番者（相方）。path：歩いて行く先の並び。task：頼まれて分電盤へ行っている間の段取り
@@ -104,17 +107,17 @@ async function boot() {
     faceBlocked: (row) => soil.faceBlocked(row),
     fits: () => fits(cutLength, gap),
     wedges: () => (fit ? fit.wedges() : 0),
-    nailed: () => !!fit && fit.nailed() && (flow.row > 0 || (lap.left && lap.right)),
+    nailed: () => batten.done(),
     checked: () => checks.size === T.CHECKS.length,
   });
   soil.setLimit(2);                               // はじめは、矢板1枚分（2段）だけ掘ってよい
   const scene = createScene(canvas);
-  scene.add(buildSite());
   // 模型（作業員・バックホウ・道具）。読めなかった物は、箱で組んだ仮の形を使う
   const loading = document.createElement('div');
   loading.className = 'fatal'; loading.textContent = T.LOADING;
   uiRoot.append(loading);
   const models = await loadModels();
+  scene.add(buildSite(models.props));
   const person = (model, box) => (models.worker ? personFromModel(models.worker, model) : makePerson(box));
   const player = person({}, { vest: 0xf2c21a });
   const foreman = person({ vest: 0x2fa35c, helmet: 0xf4f4f0, wear: 0x2f3a4a }, { vest: 0x1e8e4e, wear: 0x2f3a4a, armband: 0xc0392b });
@@ -139,6 +142,16 @@ async function boot() {
     scene.add(p.root);
     return { where, person: p, mat };
   });
+  // バン（装備と腰道具を積んである）。バックドアは、装備を出すときに上へ開ける
+  const vanBox = BLOCKS.find((b) => b.id === 'car');
+  const van = models.props.has('Van') ? models.props.get('Van').clone(true) : null;
+  const vanDoor = van ? van.getObjectByName('Van_BackDoor') : null;
+  const vanState = { open: 0, target: 0 };
+  if (van) {
+    van.position.set((vanBox.x0 + vanBox.x1) / 2, 0, vanBox.z1 - VAN_LENGTH / 2);
+    van.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    scene.add(van);
+  }
   const view = createWorkView(soil, models.tools);
   const cutView = createCutView(models.tools);
   scene.add(view.root, cutView.root);
@@ -373,7 +386,7 @@ async function boot() {
     });
   }
   // 縦桟木を、いま扱っている矢板の段まで伸ばして見せる
-  function syncBattens() { for (const side of ['left', 'right']) if (battens[side]) view.setBatten(side, Math.min(BOARDS_TOTAL - 1, flow.row)); }
+  function syncBattens() { for (const side of ['left', 'right']) if (battens[side]) view.setBatten(side, BOARDS_TOTAL - 1); }
 
   async function act(event) {
     if (event === 'start') {
@@ -399,9 +412,15 @@ async function boot() {
       ui.updateStore(inventory.list(), TOOLS);
       return;
     }
-    if (event === 'store:done' || event === 'stash:done' || event === 'gear:done') { refresh(); return; }
+    if (event === 'store:done' || event === 'stash:done' || event === 'gear:done') {
+      if (event === 'gear:done') { vanState.target = 0; sound.play('thud'); }       // バックドアを閉める
+      refresh();
+      return;
+    }
     // 車：装備と腰道具を身に着ける
     if (event === 'near:car') {
+      // バックドアを上へ開けてから、積んである装備を見せる
+      if (vanDoor && vanState.target === 0) { vanState.target = 1; sound.play('click'); busy = true; await wait(fast ? 80 : 750); busy = false; }
       ui.showStore(GEAR, worn, icons, { prefix: 'gear', title: T.GEARS.title, hint: T.GEARS.hint, done: T.GEARS.done, held: T.GEARS.worn });
       return;
     }
@@ -573,6 +592,12 @@ async function boot() {
       refresh();
       return;
     }
+    if (event === 'batten:done') {
+      const r = flow.send('batten:done');
+      if (r.mistake) { await mistake(r.mistake); return; }
+      if (r.ok) { hand = null; sound.play('ack'); refresh(); }
+      return;
+    }
     if (event.startsWith('check:')) {
       const id = event.slice(6);
       checks.add(id);
@@ -616,7 +641,7 @@ async function boot() {
     const live = s !== 'intro' && s !== 'result';
     ui.setStep(mode === 'work' ? (phaseLabel() || T.STEP_LABEL_WORK[s] || T.STEP_LABEL[s]) : mode === 'cut' ? (cutLabel() || T.STEP_LABEL[s]) : T.STEP_LABEL[s]);
     ui.setTools(live, live && s !== 's1_brief');
-    ui.setChip(live && ['s6_insert', 's7_hammer', 's8_back', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
+    ui.setChip(live && ['s6_insert', 's7_hammer', 's8_back', 's8_batten', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
     const buttons = [];
     let panel = null;
     if (live && mode === 'tbm') {
@@ -642,6 +667,7 @@ async function boot() {
       if (s === 's7_hammer' && !handsClear) buttons.push({ event: 'handsOff', label: T.BUTTON.handsOff, kind: 'signal' });
       if (s === 's7_hammer') buttons.push({ event: 'seat', label: T.BUTTON.seat });
       if (s === 's8_back') buttons.push({ event: 'next', label: flow.boardsDone >= BOARDS_TOTAL - 1 ? T.BUTTON.lastNext : T.BUTTON.next, kind: 'signal' });
+      if (s === 's8_batten') buttons.push({ event: 'batten:done', label: T.BUTTON.battenDone, kind: 'signal' });
       buttons.push({ event: 'leave', label: T.BUTTON.leave });
     } else if (live && mode === 'cut') {
       if (cut.phase === 'setup') {
@@ -748,7 +774,11 @@ async function boot() {
         // 突き棒で突き固める
         fit.tamp(); view.dig('tsukibo', pressed); sound.play('thud'); strokeUsed = true;
       } else if (hand === 'kusabi' && tapped) {
-        if (onBoard(tapped, y, 0.2) && fit.wedge(side(tapped))) { sound.play('click'); view.setWedge(row, side(tapped), 0); }
+        // くさびは、裏込めを突き固めてから
+        if (onBoard(tapped, y, 0.2)) {
+          if (fit.result().voidLeft > 0) wrong('orderFill');
+          else if (fit.wedge(side(tapped))) { sound.play('click'); view.setWedge(row, side(tapped), 0); }
+        }
       } else if ((hand === 'kakeya' || hand === 'hammer') && tapped) {
         // 1次分の緩んだくさびを打ち直す／今の矢板のくさびを打ち込む
         const q0 = view.oldWedgePoint(old.side);
@@ -757,21 +787,36 @@ async function boot() {
           const q = view.wedgePoint(row, sd);
           if (Math.hypot(tapped.x - q.x, tapped.y - q.y) < 0.22 && fit.drive(sd)) { view.strike(); sound.play('thud'); view.setWedge(row, sd, fit.wedgeState(sd)); }
         }
+      } else if ((hand === 'sangi' || hand === 'kanazuchi') && tapped) {
+        // 縦桟木は、3枚とも入れ終わってから。先に止めると、下の矢板が入れにくくなる
+        if (tapped.y > BAY.bottom - 0.1 && tapped.y < BAY.top + BOARD_H * 2) wrong('earlyBatten');
+      } else if (w.tapped && !hand) {
+        if (!lack('fill') && !lack('tamp')) lack('wedge');
+      }
+      if (['kakeya', 'hammer', 'kusabi', 'sangi', 'kanazuchi'].includes(hand) && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
+    } else if (s === 's8_batten') {
+      // 3枚とも入れ終わった：縦桟木を杭の近くに当て、矢板1枚ずつと、1次分の最下段の矢板に釘で止める
+      const side = (p) => (p.x < MID ? 'left' : 'right');
+      if ((hand === 'kakeya' || hand === 'hammer') && tapped) {
+        // 1次分の緩んだくさびを打ち直す
+        const q0 = view.oldWedgePoint(old.side);
+        if (old.hits < 2 && Math.hypot(tapped.x - q0.x, tapped.y - q0.y) < 0.18) { old.hits += 1; view.setOldWedge(old.side, old.hits); view.strike(); sound.play('thud'); }
       } else if (hand === 'sangi' && tapped) {
-        // 縦桟木を、杭の近くに当てる（左右1本ずつ）
-        if (tapped.y > BAY.bottom - 0.1 && tapped.y < BAY.top + BOARD_H * 2 && !battens[side(tapped)]) { battens[side(tapped)] = true; syncBattens(); sound.play('click'); }
+        if (tapped.y > BAY.bottom - 0.1 && tapped.y < BAY.top + BOARD_H * 2 && batten.place(side(tapped))) { syncBattens(); sound.play('click'); }
       } else if (hand === 'kanazuchi' && tapped) {
-        // 桟木を釘で止める。1枚目は、1次分の最下段の矢板にも重ねて止める
         const sd = side(tapped);
         if (lack('nails')) { /* 釘が無い */ } else if (!battens[sd]) note('battenFirst');
         else if (tapped.y > BAY.top + 0.02 && tapped.y < BAY.top + BOARD_H * 1.7) {
           if (old.hits < 2) wrong('looseOld');
-          else if (!lap[sd]) { lap[sd] = true; view.addNail(sd, view.lapY); view.strike(); sound.play('thud'); }
-        } else if (onBoard(tapped, y, 0.2) && fit.nail(sd)) { view.addNail(sd, y); view.strike(); sound.play('thud'); }
+          else if (batten.lapNail(sd)) { view.addNail(sd, view.lapY); view.strike(); sound.play('thud'); }
+        } else {
+          const at = Math.floor((BAY.top - tapped.y) / BOARD_H);       // 押した所の矢板（0＝いちばん上）
+          if (batten.nail(sd, at)) { view.addNail(sd, boardY(at)); view.strike(); sound.play('thud'); }
+        }
       } else if (w.tapped && !hand) {
-        if (!lack('fill') && !lack('tamp') && !lack('wedge') && !lack('batten')) lack('nail');
+        if (!lack('batten')) lack('nail');
       }
-      if (['kakeya', 'hammer', 'kusabi', 'sangi', 'kanazuchi'].includes(hand) && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
+      if (['kakeya', 'hammer', 'sangi', 'kanazuchi'].includes(hand) && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
     }
 
     // スコップ・つるはし：画面を押した回数だけ掘る。まだ掘ってはいけない段を掘ろうとしたら間違い
@@ -945,6 +990,7 @@ async function boot() {
       get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, get tbmAsk() { return tbmAsk; },
       get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get stanceShown() { return ghosts[0].person.root.visible; },
       stancePoint: (where) => { const p = cutView.stancePoint(cut, where); return scene.screenOf(p.x, 1.0, p.z); },
+      batten, player, carried, vanState,
       get boss() { return bossAt ? { x: bossAt.x, z: bossAt.z, visible: boss.root.visible } : null; },
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
@@ -1041,7 +1087,10 @@ async function boot() {
       if (carried.visible) {
         // 矢板は、自分の体の前に横向きに持つ
         const fx = Math.sin(walker.facing); const fz = -Math.cos(walker.facing);
-        carried.position.set(walker.pos.x + fx * 0.38, py + 1.0, walker.pos.z + fz * 0.38);
+        // 手の上にのせる（手の下にぶら下がって見えないように、両手のいちばん高い所に板の下の面を合わせる）
+        const top = player.handsTop ? player.handsTop() : null;
+        if (top) carried.position.set(top.x + fx * 0.1, top.y + 0.032, top.z + fz * 0.1);
+        else carried.position.set(walker.pos.x + fx * 0.38, py + 1.0, walker.pos.z + fz * 0.38);
         carried.rotation.y = -walker.facing;
       }
 
@@ -1057,6 +1106,7 @@ async function boot() {
         const on = cut.stance === g.where;
         g.mat.opacity = hit ? 0.6 : on ? 0.72 : 0.4; g.mat.color.setHex(hit ? 0xd8281e : on ? 0xf6c21c : 0xffffff);
       }
+      if (vanDoor) { vanState.open += (vanState.target - vanState.open) * Math.min(1, dt * 5); vanDoor.rotation.x = VAN_DOOR_OPEN * vanState.open; }
       view.syncSoil();
       view.update(dt);
       cutView.sync(cut, { powered }, dt);

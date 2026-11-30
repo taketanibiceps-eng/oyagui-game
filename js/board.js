@@ -48,7 +48,6 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
   let gapL = GAP_START; let gapR = GAP_START;      // 上の矢板との隙間（左の端・右の端）
   const void0 = Math.min(1, 0.4 + 0.6 * bump);     // 裏の隙間（何もしないとき）
   let filled = 0; let packed = 0;                  // 入れた土・突き固めた土（どちらも0〜1）
-  const nails = { left: false, right: false };     // 桟木への釘止め
   const wedge = { left: -1, right: -1 };     // -1＝置いていない、0〜＝叩いた回数
   const fit = {
     phase: 'grip',      // grip → tilt → swing → slide → lift → back
@@ -112,14 +111,6 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
       return true;
     },
     back: () => ({ filled, packed }),
-    // 桟木に釘で止める（左・右）
-    nail(side) {
-      if (fit.phase !== 'back' || nails[side]) return false;
-      nails[side] = true;
-      return true;
-    },
-    nailState: (side) => nails[side],
-    nailed: () => nails.left && nails.right,
     wedge(side) {
       if (fit.phase !== 'back' || wedge[side] !== -1) return false;
       wedge[side] = 0;
@@ -136,7 +127,7 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
     result() {
       const k = fit.kakari();
       const voidLeft = packed >= 1 - 1e-9 ? 0 : void0 * (1 - packed);
-      return { gapAbove: Math.max(gapL, gapR), tilt: gapL - gapR, kakariL: k.left, kakariR: k.right, voidLeft, wedges: fit.wedges(), nails: (nails.left ? 1 : 0) + (nails.right ? 1 : 0) };
+      return { gapAbove: Math.max(gapL, gapR), tilt: gapL - gapR, kakariL: k.left, kakariR: k.right, voidLeft, wedges: fit.wedges() };
     },
   };
   return fit;
@@ -150,4 +141,23 @@ export function boardQuality({ gapAbove, tilt = 0, kakariL, kakariR, voidLeft, w
   const wedgePart = (2 - wedges) / 2;
   const tiltPart = Math.min(1, Math.abs(tilt) / TILT_BAD);
   return 0.2 * gapPart + 0.15 * tiltPart + 0.3 * kakariPart + 0.22 * Math.min(1, voidLeft) + 0.13 * wedgePart;
+}
+
+// 縦桟木（矢板押さえ）。矢板を全部入れ終わってから、杭の近くに左右1本ずつ当て、矢板1枚ずつと、1次分の最下段の矢板に釘で止める
+export function createBattens(rows) {
+  const sides = ['left', 'right'];
+  const b = {
+    placed: { left: false, right: false },
+    nails: { left: Array(rows).fill(false), right: Array(rows).fill(false) },
+    lap: { left: false, right: false },          // 1次分の最下段の矢板への重ね止め
+    place(side) { if (b.placed[side]) return false; b.placed[side] = true; return true; },
+    nail(side, row) {
+      if (!b.placed[side] || row < 0 || row >= rows || b.nails[side][row]) return false;
+      b.nails[side][row] = true;
+      return true;
+    },
+    lapNail(side) { if (!b.placed[side] || b.lap[side]) return false; b.lap[side] = true; return true; },
+    done: () => sides.every((s) => b.placed[s] && b.lap[s] && b.nails[s].every(Boolean)),
+  };
+  return b;
 }

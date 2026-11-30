@@ -11,7 +11,8 @@ export const STATES = [
   's5_carry',     // 2人で運ぶ
   's6_insert',    // 差し込む、かかり代を合わせる
   's7_hammer',    // 押し上げて、掛矢で叩く
-  's8_back',      // 裏込めとくさび
+  's8_back',      // 裏込めとくさび（1枚ごと）
+  's8_batten',    // 3枚とも入れ終わってから、縦桟木を当てて釘で止める
   's9_check',     // 仕上がりを確かめる
   's10_report',   // 作業主任者へ報告
   'result',
@@ -19,7 +20,7 @@ export const STATES = [
 
 export const BOARDS_TOTAL = 3;
 
-export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'noWedge', 'looseOld', 'noBatten', 'noCheck'];
+export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'orderFill', 'earlyBatten', 'noWedge', 'looseOld', 'noBatten', 'noCheck'];
 // 不安全行動（けがにつながる行い）。3回目で、元請けが飛んできて退場になる。手順や出来の間違いは数えない
 export const UNSAFE = ['noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand'];
 export const UNSAFE_LIMIT = 3;
@@ -47,7 +48,7 @@ const NEEDS = {
 
 // ctx：has(id)＝その道具を持っているか、grooveBlocked(row)＝その段の溝に土が残っているか、
 //      fits()＝切った矢板の長さの合い（'ok'|'short'|'long'）、wedges()＝叩き込んだくさびの数、
-//      checked()＝仕上がりを4か所とも見たか、nailed()＝今の矢板を桟木に釘止めしたか、
+//      checked()＝仕上がりを4か所とも見たか、nailed()＝縦桟木を、矢板3枚と1次分の最下段に釘止めし終えたか、
 //      faceBlocked(row)＝その段をまだ掘っていないか
 export function createFlow(ctx) {
   const flow = {
@@ -117,9 +118,12 @@ export function createFlow(ctx) {
       if (event === 'next') {
         if (s !== 's8_back') return no();
         if (ctx.wedges() < 2) return mistake('noWedge');
-        if (!ctx.nailed()) return mistake('noBatten');       // 桟木に釘止めしていない
         flow.boardsDone += 1;
-        return to(flow.boardsDone >= BOARDS_TOTAL ? 's9_check' : 's6_insert');
+        return to(flow.boardsDone >= BOARDS_TOTAL ? 's8_batten' : 's6_insert');
+      }
+      if (event === 'batten:done') {         // 縦桟木を止め終わった
+        if (s !== 's8_batten') return no();
+        return ctx.nailed() ? to('s9_check') : mistake('noBatten');
       }
       if (event === 'check:done') return s === 's9_check' && ctx.checked() ? to('s10_report') : no();
       return no();

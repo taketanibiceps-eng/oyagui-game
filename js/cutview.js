@@ -46,7 +46,7 @@ export function createCutView(toolModels = new Map()) {
   const line = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.004, BOARD_H + 0.004), dark); root.add(line);
   // スケール（板の端から線まで伸びる黄色い帯）
   const tape = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.03), new THREE.MeshBasicMaterial({ color: 0xf6c21c })); root.add(tape);
-  const tapeCase = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.06), lambert(0xf6c21c)); root.add(tapeCase);
+  const tapeCase = model('scale') || new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.06), lambert(0xf6c21c)); root.add(tapeCase);
   // 切り落とす側の斜線（板の上に重ねる。切り落としたら、板と一緒に落ちる）
   const hatchMap = (() => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 64;
@@ -123,11 +123,12 @@ export function createCutView(toolModels = new Map()) {
       tapeCase.visible = tape.visible;
       if (tape.visible) {
         tape.scale.x = cut.mark; tape.position.set(X0 + cut.pos + cut.mark / 2, y + 0.033, ZC + BOARD_H * 0.22);
-        tapeCase.position.set(cutX + 0.035, y + 0.055, ZC + BOARD_H * 0.22);
+        tapeCase.position.set(cutX + 0.04, y + 0.03, ZC + BOARD_H * 0.22);
       }
       // 丸のこ：墨があれば、その線の手前から奥へ進む。無ければ作業台の上に置いてある
       const p = cut.phase === 'setup' ? 0 : cut.phase === 'cutting' || cut.phase === 'kick' ? cut.progress : 1;
-      if (cut.mark === null) sawHolder.position.set(X0 + 0.35, TOP, ZC);
+      // 測って線を引く間・板を動かす間は、丸のこは作業台の右の地面に置いておく（線の所にはスケールを出す）
+      if (!cut.sawReady) sawHolder.position.set(X0 + BENCH + 0.42, 0, FRONT + 0.3);
       else sawHolder.position.set(cutX - 0.02, y + 0.03, FRONT + 0.16 - p * (BOARD_H + 0.3));
       // キックバック：丸のこが、立っている人のほうへ跳ね返る
       kick = cut.phase === 'kick' ? Math.min(1, kick + dt * 3.4) : 0;
