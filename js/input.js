@@ -5,12 +5,14 @@ const STICK_RADIUS = 56;      // スティックをいっぱいに倒す指の�
 const LOOK_PER_PX = 0.0065;   // 指1pxあたりの向きの変化（ラジアン）
 const KEY_TURN = 2.2;         // キーで向きを変える速さ（ラジアン/秒）
 const STICK_AREA = 0.42;      // 画面の左からこの割合までが、スティックの場所
+export const PAD = 88;        // 移動の丸・視点の丸の中心（画面の左下・右下の角からの距離 px）
+const PAD_GRAB = 84;          // 丸の中心からこの距離までは、丸をつかんだことにする
 
 export function createInput(canvas) {
   const input = {
     mode: 'off',               // 'walk'｜'work'｜'off'
     stick: { active: false, ox: 0, oy: 0, x: 0, y: 0 },
-    work: { down: false, x: 0, y: 0, startX: 0, startY: 0, dx: 0, dy: 0, tapped: null },
+    work: { down: false, x: 0, y: 0, startX: 0, startY: 0, dx: 0, dy: 0, tapped: null, pressed: null },
   };
   let stickId = null; let lookId = null; let workId = null;
   let lookDelta = 0;
@@ -22,16 +24,20 @@ export function createInput(canvas) {
   canvas.addEventListener('pointerdown', (e) => {
     if (input.mode === 'walk') {
       const rect = canvas.getBoundingClientRect();
-      const left = e.pointerType !== 'mouse' && (e.clientX - rect.left) < rect.width * STICK_AREA;
+      const cx = rect.left + PAD; const cy = rect.bottom - PAD;
+      const onPad = Math.hypot(e.clientX - cx, e.clientY - cy) < PAD_GRAB;
+      // マウスは丸をつかんだときだけ歩く。指は、画面の左側ならどこでも歩ける（丸の上なら丸の中心が基準）
+      const left = e.pointerType === 'mouse' ? onPad : (e.clientX - rect.left) < rect.width * STICK_AREA;
       if (left && stickId === null) {
         stickId = e.pointerId;
-        Object.assign(input.stick, { active: true, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+        Object.assign(input.stick, { active: true, ox: onPad ? cx : e.clientX, oy: onPad ? cy : e.clientY, x: 0, y: 0 });
+        if (onPad) { let x = (e.clientX - cx) / STICK_RADIUS; let y = (e.clientY - cy) / STICK_RADIUS; const len = Math.hypot(x, y); if (len > 1) { x /= len; y /= len; } input.stick.x = x; input.stick.y = y; }
       } else if (lookId === null) {
         lookId = e.pointerId; lastLookX = e.clientX;
       }
     } else if (input.mode === 'work' && workId === null) {
       workId = e.pointerId;
-      Object.assign(input.work, { down: true, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, dx: 0, dy: 0 });
+      Object.assign(input.work, { down: true, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, dx: 0, dy: 0, pressed: { x: e.clientX, y: e.clientY } });
     }
     try { canvas.setPointerCapture(e.pointerId); } catch { /* 古い機種 */ }
     e.preventDefault();
@@ -80,17 +86,18 @@ export function createInput(canvas) {
   // 作業の指の動きを読む。dx, dy は前に読んでからの動き。tapped は、動かさずに離した所（1回だけ）
   input.readWork = () => {
     const w = input.work;
-    const out = { down: w.down, x: w.x, y: w.y, dx: w.dx, dy: w.dy, tapped: w.tapped };
-    w.dx = 0; w.dy = 0; w.tapped = null;
+    const out = { down: w.down, x: w.x, y: w.y, dx: w.dx, dy: w.dy, tapped: w.tapped, pressed: w.pressed, startX: w.startX, startY: w.startY };
+    w.dx = 0; w.dy = 0; w.tapped = null; w.pressed = null;
     return out;
   };
+  input.looking = () => lookId !== null;
   // 歩きの入力を空にする（押しっぱなしのキーや倒したままのスティックを、いったん切る）
   input.reset = () => { keys.clear(); resetWalk(); lookDelta = 0; };
   input.setMode = (mode) => {
     if (input.mode === mode) return;
     input.mode = mode;
     resetWalk(); workId = null; lookDelta = 0;
-    Object.assign(input.work, { down: false, dx: 0, dy: 0, tapped: null });
+    Object.assign(input.work, { down: false, dx: 0, dy: 0, tapped: null, pressed: null });
   };
   return input;
 }

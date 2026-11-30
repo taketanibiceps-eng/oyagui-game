@@ -4,8 +4,8 @@ export const RANKS = ['S', 'A', 'B', 'C', 'D', 'E'];
 
 export const MISTAKE_SECONDS = 10;  // 間違い1回につき足す秒数
 export const EXTRA_SECONDS = 5;     // 要らない道具1つにつき足す秒数
-export const TIME_FULL = 330;       // この秒数までなら、時間の点は満点（仮。通して測ってから直す）
-export const TIME_ZERO = 780;       // この秒数を超えると、時間の点は0
+export const TIME_FULL = 600;       // この秒数までなら、時間の点は満点（仮。切る作業と階段が入ったので延ばした。実際の時間を聞いてから直す）
+export const TIME_ZERO = 1200;      // この秒数を超えると、時間の点は0
 const FINISH_MAX = 60;              // 仕上がりの点（満点）
 const TIME_MAX = 40;                // 時間の点（満点）
 const BOARDS = 3;

@@ -95,19 +95,34 @@ export function createScene(canvas) {
     },
 
     // 作業の視点：北の壁を正面から見る。cx, cy＝見る中心、w, h＝入れたい幅と高さ（m）
-    work({ cx, cy, z, w, h }, dt) {
+    // left・right：画面の左右で、ボタンなどに隠れる幅（px）。その内側に w が収まるようにする
+    work({ cx, cy, z, w, h, lift = 0.12 }, dt, left = 0, right = 0) {
       const fov = 40;
       if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
       const t = Math.tan(fov * Math.PI / 360);
-      const d = Math.max(h / (2 * t), w / (2 * t * camera.aspect));
-      want.set(cx, cy + 0.12, z + d);
-      look.set(cx, cy, z);
+      const free = Math.max(0.5, 1 - (left + right) / width);
+      const d = Math.max(h / (2 * t), w / (2 * t * camera.aspect * free));
+      const shift = d * t * camera.aspect * (right - left) / width;   // 空いている所の真ん中に来るよう、横へずらす
+      want.set(cx + shift, cy + lift, z + d);
+      look.set(cx + shift, cy, z);
       const k = snap ? 1 : 1 - Math.exp(-dt * 7);
       camera.position.lerp(want, k);
       lookNow.lerp(look, k);
       camera.lookAt(lookNow);
       snap = false;
       focus(cx, cy, z + 1);
+    },
+    // 決めた位置から、決めた点を見る（杭のわきから溝をのぞく視点など）
+    lookFrom(pos, target, dt, fov = 46) {
+      if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+      want.set(pos[0], pos[1], pos[2]);
+      look.set(target[0], target[1], target[2]);
+      const k = snap ? 1 : 1 - Math.exp(-dt * 7);
+      camera.position.lerp(want, k);
+      lookNow.lerp(look, k);
+      camera.lookAt(lookNow);
+      snap = false;
+      focus(target[0], target[1], target[2] + 1);
     },
     settled: () => camera.position.distanceTo(want) < 0.03,
 
@@ -116,6 +131,28 @@ export function createScene(canvas) {
       tmp.set(x, y, z).project(camera);
       const rect = canvas.getBoundingClientRect();
       return { x: rect.left + ((tmp.x + 1) / 2) * rect.width, y: rect.top + ((1 - tmp.y) / 2) * rect.height, behind: tmp.z > 1 };
+    },
+    // 画面の点から、x＝planeX の面（壁に直角な面）の上の (z, y) を出す
+    sidePoint(clientX, clientY, planeX) {
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const o = raycaster.ray.origin; const dir = raycaster.ray.direction;
+      if (Math.abs(dir.x) < 1e-6) return null;
+      const k = (planeX - o.x) / dir.x;
+      if (k <= 0) return null;
+      return { z: o.z + dir.z * k, y: o.y + dir.y * k };
+    },
+    // 画面の点から、高さ planeY の水平な面の上の (x, z) を出す
+    floorPoint(clientX, clientY, planeY) {
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const o = raycaster.ray.origin; const dir = raycaster.ray.direction;
+      if (Math.abs(dir.y) < 1e-6) return null;
+      const k = (planeY - o.y) / dir.y;
+      if (k <= 0) return null;
+      return { x: o.x + dir.x * k, z: o.z + dir.z * k };
     },
     // 画面の点から、z＝planeZ の壁の上の (x, y) を出す
     wallPoint(clientX, clientY, planeZ) {

@@ -50,6 +50,7 @@ const COVERED = 0.15;       // 杭ぎわの土に隠れた溝は、この割合�
 const COVER_LIMIT = 0.3;
 const MAX_AMOUNT = 1.6;
 export const GROOVE_LIMIT = 0.3;   // 溝の土がこれより多い段には、矢板が入らない
+export const STROKE = 0.3;         // スコップ・つるはしの1回ぶん（当て続けた何秒ぶんに当たるか）
 
 function rng(seed) {
   let s = (seed >>> 0) || 1;
@@ -109,6 +110,8 @@ export function createSoil(seed = 1) {
       }
       return { moved };
     },
+    // スコップやつるはしを1回入れる（画面を1回押すごとに1回）
+    stroke(tool, x, y) { return this.use(tool, x, y, STROKE); },
     // 矢板の段（0〜2）の溝に土が残っていて、矢板が入らないか
     grooveBlocked(boardRow) {
       for (const p of ['A', 'B']) for (const r of [boardRow * 2, boardRow * 2 + 1]) if (amounts.get(pileId(p, 'groove', r)) > GROOVE_LIMIT) return true;

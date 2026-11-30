@@ -17,7 +17,7 @@ export const TOOLS = [
   // 測る
   { id: 'scale', name: 'スケール' },
   { id: 'suiheiki', name: '水平器' },
-  { id: 'level', name: 'レベル（のぞく型）' },
+  { id: 'level', name: 'レベル' },
   { id: 'laser', name: '回転レーザー' },
   { id: 'receiver', name: '受光器' },
   { id: 'staff', name: '標尺' },
@@ -26,18 +26,25 @@ export const TOOLS = [
   { id: 'hose', name: '排水ホース' },
   { id: 'rope', name: '吊りロープ' },
   { id: 'drum', name: '電工ドラム' },
-  { id: 'drumBad', name: '電工ドラム（コードに傷）' },
+  { id: 'drumBad', name: '電工ドラム（傷）' },
   { id: 'cord', name: '延長コード' },
-  // その他
+  // 切る・その他
   { id: 'marunoko', name: '丸のこ' },
+  { id: 'clamp', name: 'クランプ' },
+  { id: 'megane', name: '保護メガネ' },
   { id: 'kyatatsu', name: '脚立' },
 ];
 
 export const JOB_TOOLS = {
-  job1: { need: ['kensaki', 'dobera', 'kakeya', 'kusabi', 'scale'], ok: ['kaku', 'tsuruhashi'], forbidden: ['hammer'] },
+  job1: {
+    need: ['kensaki', 'dobera', 'kakeya', 'kusabi', 'scale', 'suiheiki', 'marunoko', 'clamp', 'megane', 'drum', 'cord'],
+    ok: ['kaku', 'tsuruhashi'],
+    forbidden: ['hammer', 'drumBad'],
+  },
 };
 
 export const EXTRA_SECONDS = 5;   // 要らない道具1つにつき足す時間
+export const CARRY_MAX = 4;       // 一度に持って歩ける道具の数。これより多いと歩くのが遅くなり、階段では転ぶ
 
 export function classOf(job, id) {
   const j = JOB_TOOLS[job];

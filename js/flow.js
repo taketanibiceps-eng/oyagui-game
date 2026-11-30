@@ -1,11 +1,13 @@
 // 作業①（どべら落としと矢板はめ）の進行。画面は持たない。
+import { CUT_MISTAKES } from './cut.js';
+
 // 手掘り・どべら・ならしは s2_prep の間に自分で進める（順番は強制しない）。
 
 export const STATES = [
   'intro',
   's1_brief',     // 作業主任者から指示を受ける
   's2_prep',      // 道具を選ぶ、杭ぎわを掘る、どべらで落とす、ならす、測る
-  's4_pick',      // 矢板置き場で矢板を選ぶ
+  's4_cut',       // 作業台で、矢板を丸のこで切る
   's5_carry',     // 2人で運ぶ
   's6_insert',    // 差し込む、かかり代を合わせる
   's7_hammer',    // 押し上げて、掛矢で叩く
@@ -17,7 +19,9 @@ export const STATES = [
 
 export const BOARDS_TOTAL = 3;
 
-export const MISTAKES = ['swing', 'carryAlone', 'gripEnd', 'hitPeople', 'hitHand', 'ironHammer', 'noWedge', 'noCheck'];
+export const MISTAKES = ['swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand', 'ironHammer', 'notLevel', 'noWedge', 'noCheck'];
+// 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場
+export const BAD_ENDS = ['fall', 'expelled'];
 
 // その操作に要る道具（どれか1つあればよい）
 const NEEDS = {
@@ -27,10 +31,16 @@ const NEEDS = {
   hit: ['kakeya'],
   wedge: ['kusabi'],
   fill: ['kensaki', 'kaku'],
+  level: ['suiheiki'],
+  saw: ['marunoko'],
+  clamp: ['clamp'],
+  goggles: ['megane'],
+  drum: ['drum'],
+  cord: ['cord'],
 };
 
 // ctx：has(id)＝その道具を持っているか、grooveBlocked(row)＝その段の溝に土が残っているか、
-//      fits(boardId)＝矢板の長さの合い（'ok'|'short'|'long'）、wedges()＝叩き込んだくさびの数、
+//      fits()＝切った矢板の長さの合い（'ok'|'short'|'long'）、wedges()＝叩き込んだくさびの数、
 //      checked()＝仕上がりを4か所とも見たか
 export function createFlow(ctx) {
   const flow = {
@@ -38,6 +48,7 @@ export function createFlow(ctx) {
     boardsDone: 0,
     board: null,        // 選んだ矢板
     carrying: false,
+    bad: null,          // 悪い結末で終わったとき、その種類
     mistakes: 0,
     mistakeLog: [],
     get row() { return flow.boardsDone; },
@@ -54,6 +65,13 @@ export function createFlow(ctx) {
         return live ? mistake(name) : no();
       }
       if (event === 'swing') return live ? mistake('swing') : no();
+      if (event.startsWith('bad:')) {          // 悪い結末：そこで終わり
+        const kind = event.slice(4);
+        if (!BAD_ENDS.includes(kind)) throw new Error('結末の一覧に無い: ' + kind);
+        if (!live) return no();
+        flow.bad = kind; flow.carrying = false;
+        return to('result');
+      }
       if (event === 'start') return s === 'intro' ? to('s1_brief') : no();
       if (event === 'brief') {
         if (!live) return no();
@@ -68,22 +86,25 @@ export function createFlow(ctx) {
       if (event === 'measure') {
         if (s !== 's2_prep') return no();
         const need = flow.lacks('measure');
-        return need ? { ok: false, need } : to('s4_pick');
+        return need ? { ok: false, need } : to('s4_cut');
       }
-      if (event.startsWith('pick:')) {
-        if (s !== 's4_pick') return no();
-        const id = event.slice(5);
-        const fit = ctx.fits(id);
+      if (event === 'cut:done') {            // 切り終わった矢板の長さを確かめる
+        if (s !== 's4_cut') return no();
+        const fit = ctx.fits();
         if (fit !== 'ok') return { ok: false, note: fit === 'short' ? 'boardShort' : 'boardLong' };
-        flow.board = id;
+        flow.board = 'cut';
         return to('s5_carry');
       }
-      if (event === 'carry:alone') return s === 's5_carry' && !flow.carrying ? mistake('carryAlone') : no();
-      if (event === 'carry:call') { if (s !== 's5_carry') return no(); flow.carrying = true; return { ok: true }; }
+      if (event === 'carry:take') { if (s !== 's5_carry') return no(); flow.carrying = true; return { ok: true }; }   // 矢板は1人で運ぶ
       if (event === 'arrive') { if (s !== 's5_carry' || !flow.carrying) return no(); flow.carrying = false; return to('s6_insert'); }
       if (event === 'insert:start') {
         if (s !== 's6_insert') return no();
         return ctx.grooveBlocked(flow.row) ? { ok: false, note: 'grooveBlocked' } : { ok: true };
+      }
+      if (event === 'unlevel') {             // 上の矢板が傾いていて、最後の矢板が入らない：全部入れ直し
+        if (s !== 's6_insert') return no();
+        flow.boardsDone = 0;
+        return mistake('notLevel');
       }
       if (event === 'insert:done') return s === 's6_insert' ? to('s7_hammer') : no();
       if (event === 'hammer:done') return s === 's7_hammer' ? to('s8_back') : no();

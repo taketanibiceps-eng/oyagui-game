@@ -5,10 +5,14 @@ export const KAKARI_OK = 0.040;    // かかり代：片側40mm以上が目安�
 export const KAKARI_MIN = 0.025;   // これ未満はやり直し
 export const POCKET = 0.145;       // 溝の深さ（フランジの端からウェブまで）
 export const BOARD_H = 0.25;       // 矢板1枚の高さ
-export const LIFT_REST = 0.02;     // 手で押し上げても残る、上の矢板との隙間
+export const LIFT_REST = 0.02;     // 手で押し上げても残る、上の矢板との隙間（左右の平均）
+export const LEVEL_OK = 0.0015;    // 左右の差がこれ以下なら「水平」
+export const LEVEL_FAIL = 0.003;   // 上の矢板がこれより傾いていると、最後の矢板が入らない
+const LEAN = 0.004;                // 押し上げたとき、片方がこれだけ余計に下がっている
 const GAP_START = 0.06;
 const LIFT_RATE = 0.05;            // 手で押し上げる速さ（m/秒）
-const HIT = 0.008;                 // 掛矢で1回叩いて詰まる量
+const HIT = 0.008;                 // 掛矢で1回叩いて詰まる量（叩いた側）
+const HIT_FAR = 0.002;             // 叩いた反対の側が詰まる量
 const FILL_RATE = 0.35;            // 裏込めの速さ（1秒あたり）
 const GRIP_EDGE = 0.12;            // 端からこの割合より内側を持つ
 const SWING_CLEAR = 0.005;         // 回し入れるときに要る余裕
@@ -34,12 +38,13 @@ export function makeBoards(gap, seed) {
 }
 
 // 1枚の矢板をはめる作業。bump＝その段の掘削面の出っ張り（0〜1）
-export function createBoardFit({ gap, length, bump = 0 }) {
+// lean：押し上げたときに下がっている側（+1＝右、-1＝左）
+export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
   const half = (length - gap) / 2;
   const lo = Math.max(half - POCKET, -(half + SWING_CLEAR));
   const hi = Math.min(POCKET - half, half + SWING_CLEAR);
   let tilt = 0; let swing = 0;
-  let gapAbove = GAP_START;
+  let gapL = GAP_START; let gapR = GAP_START;      // 上の矢板との隙間（左の端・右の端）
   let voidLeft = Math.min(1, 0.4 + 0.6 * bump);
   const wedge = { left: -1, right: -1 };     // -1＝置いていない、0〜＝叩いた回数
   const fit = {
@@ -69,13 +74,28 @@ export function createBoardFit({ gap, length, bump = 0 }) {
       fit.phase = 'lift';
       return { ok: true };
     },
-    lift(dt) { if (fit.phase === 'lift') gapAbove = Math.max(LIFT_REST, gapAbove - LIFT_RATE * dt); },
-    hit() {
+    // 手で押し上げる。片方が少し下がったままになる
+    lift(dt) {
+      if (fit.phase !== 'lift') return;
+      // 下がっている側は上がるのが遅い（途中で手を離しても、その分だけ傾いている）
+      const restL = LIFT_REST - lean * LEAN; const restR = LIFT_REST + lean * LEAN;
+      const slow = (GAP_START - Math.max(restL, restR)) / (GAP_START - Math.min(restL, restR));
+      gapL = Math.max(restL, gapL - LIFT_RATE * dt * (restL > restR ? slow : 1));
+      gapR = Math.max(restR, gapR - LIFT_RATE * dt * (restR > restL ? slow : 1));
+    },
+    // 掛矢で叩く。t：叩いた所（0＝左の端、1＝右の端）。叩いた側がよく詰まる
+    hit(t = 0.5) {
       if (fit.phase !== 'lift') return false;
-      gapAbove = Math.max(0, gapAbove - HIT);
-      if (gapAbove < 1e-9) { gapAbove = 0; fit.phase = 'back'; }
+      const left = t < 0.5;
+      gapL = Math.max(0, gapL - (left ? HIT : HIT_FAR));
+      gapR = Math.max(0, gapR - (left ? HIT_FAR : HIT));
       return true;
     },
+    gaps: () => ({ left: gapL, right: gapR }),
+    // 水平器を当てたときの読み：'level'｜'left'（左が下がっている）｜'right'
+    level() { const d = gapL - gapR; return Math.abs(d) <= LEVEL_OK ? 'level' : d > 0 ? 'left' : 'right'; },
+    // 叩き終わり（これでよし）。裏込めへ進む
+    seat() { if (fit.phase !== 'lift') return false; fit.phase = 'back'; return true; },
     fill(dt) {
       if (fit.phase !== 'back') return { ok: false };
       voidLeft = Math.max(0, voidLeft - FILL_RATE * dt);
@@ -96,17 +116,18 @@ export function createBoardFit({ gap, length, bump = 0 }) {
     wedges: () => ['left', 'right'].filter((s) => wedge[s] >= DRIVE_HITS).length,
     result() {
       const k = fit.kakari();
-      return { gapAbove, kakariL: k.left, kakariR: k.right, voidLeft, wedges: fit.wedges() };
+      return { gapAbove: Math.max(gapL, gapR), tilt: gapL - gapR, kakariL: k.left, kakariR: k.right, voidLeft, wedges: fit.wedges() };
     },
   };
   return fit;
 }
 
 // 矢板1枚の出来（0＝よい、1＝悪い）
-export function boardQuality({ gapAbove, kakariL, kakariR, voidLeft, wedges }) {
+export function boardQuality({ gapAbove, tilt = 0, kakariL, kakariR, voidLeft, wedges }) {
   const gapPart = Math.min(1, gapAbove / LIFT_REST);
   const k = Math.min(kakariL, kakariR);
   const kakariPart = k >= KAKARI_OK ? 0 : Math.min(1, (KAKARI_OK - Math.max(0, k)) / (KAKARI_OK - KAKARI_MIN) * 0.8 + (k < KAKARI_MIN ? 0.2 : 0));
   const wedgePart = (2 - wedges) / 2;
-  return 0.3 * gapPart + 0.3 * kakariPart + 0.25 * Math.min(1, voidLeft) + 0.15 * wedgePart;
+  const tiltPart = Math.min(1, Math.abs(tilt) / (LEVEL_FAIL * 2));
+  return 0.2 * gapPart + 0.15 * tiltPart + 0.3 * kakariPart + 0.22 * Math.min(1, voidLeft) + 0.13 * wedgePart;
 }

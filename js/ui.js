@@ -1,7 +1,8 @@
 // 操作画面（3Dの上に重ねる DOM）。帯、ボタン、持ち物、吹き出し、止めて出す文、倉庫、結果。
 // 説明文は自動では出さない。出すのは「説明」を押したときだけ。
 
-import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BOARDS, RESULT, HAND_NONE } from './text.js';
+import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BAG, RESULT, HAND_NONE } from './text.js';
+import { PAD } from './input.js';
 
 function el(tag, className, text) {
   const e = document.createElement(tag);
@@ -29,14 +30,19 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const toast = el('div', 'toast');
   const bar = el('div', 'bar');
   const hand = el('div', 'hand');
-  const inventory = el('div', 'inventory');
+  const side = el('div', 'side');           // 左に並べる点検の項目（矢板を切る場面）
+  const inventory = el('button', 'inventory');
+  inventory.type = 'button';
+  inventory.addEventListener('click', (e) => { e.preventDefault(); if (!paused && !panel) onAction('bag'); });
   const stick = el('div', 'stick'); const knob = el('div', 'stick-knob'); stick.append(knob);
+  const lookpad = el('div', 'lookpad', '◀　▶');
   const marks = el('div', 'marks');
   const bubbles = el('div', 'bubbles');
   const overlay = el('div', 'overlay');
   const rotate = el('div', 'rotate', ROTATE);
-  root.append(marks, bubbles, band, tools, timer, chip, toast, bar, hand, inventory, stick, overlay, rotate);
-  for (const n of [band, tools, timer, chip, toast, hand, inventory, stick, overlay]) n.hidden = true;
+  root.append(marks, bubbles, band, tools, timer, chip, toast, bar, hand, side, inventory, stick, lookpad, overlay, rotate);
+  for (const n of [band, tools, timer, chip, toast, hand, side, inventory, stick, lookpad, overlay]) n.hidden = true;
+  let lastSide = '';
 
   let armedAt = 0;
   let lastButtons = '';
@@ -97,10 +103,11 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 歩いているときの持ち物（名前の並び）。null で隠す
-    setInventory(names) {
+    setInventory(names, heavy = false) {
       inventory.hidden = names === null;
       if (names === null) return;
-      const text = names.length ? names.join('・') : STORE.none;
+      inventory.classList.toggle('is-heavy', heavy);
+      const text = names.length ? BAG.count(names.length) + (heavy ? BAG.heavy : '') + '：' + names.join('・') : STORE.none;
       if (inventory.textContent !== text) inventory.textContent = text;
     },
 
@@ -109,8 +116,12 @@ export function createUI(root, onAction, { screenPos } = {}) {
       hand.hidden = !visible;
       if (!visible) return;
       const n = items.length + 1;
-      const room = window.innerHeight - hand.offsetTop - 8 - (n - 1) * 3 - 8;
-      const h = Math.max(18, Math.min(30, Math.floor(room / n)));
+      const one = Math.floor((window.innerHeight - hand.offsetTop - 16 - (n - 1) * 3) / n);
+      const two = one < 26;                 // 1列だと字が小さくなりすぎるときは、2列にする
+      hand.classList.toggle('is-two', two);
+      const rows = two ? Math.ceil(n / 2) : n;
+      const room = window.innerHeight - hand.offsetTop - 16 - (rows - 1) * 3;
+      const h = Math.max(22, Math.min(32, Math.floor(room / rows)));
       if (hand.dataset.h !== String(h)) { hand.dataset.h = String(h); hand.style.setProperty('--hand-h', h + 'px'); }
       const key = items.map((i) => i.id).join('|') + '>' + current;
       if (key === lastHand) return;
@@ -124,6 +135,41 @@ export function createUI(root, onAction, { screenPos } = {}) {
         b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (!paused) onAction('hand:' + it.id); });
         hand.append(b);
       }
+    },
+
+    // 手に持つ道具の並びが、画面の右をどれだけ使っているか（px）
+    handWidth: () => (hand.hidden ? 0 : hand.offsetWidth + 14),
+    // 左に並べる点検の項目。items：[{event, label, on}]、null で隠す
+    setPanel(items) {
+      side.hidden = !items;
+      if (!items) { lastSide = ''; return; }
+      const key = items.map((i) => i.label + (i.on ? '*' : '')).join('|');
+      if (key === lastSide) return;
+      lastSide = key;
+      side.textContent = '';
+      for (const it of items) {
+        const b = el('button', 'side-btn' + (it.on ? ' is-on' : ''), it.label);
+        b.type = 'button'; b.dataset.event = it.event;
+        b.addEventListener('click', (e) => { e.preventDefault(); if (!paused) onAction(it.event); });
+        side.append(b);
+      }
+    },
+    panelWidth: () => (side.hidden ? 0 : side.offsetWidth + 16),
+
+    // 持ち物の一覧（持ち物の帯を押すと出る）
+    showBag(items, icons = new Map()) {
+      panel = 'bag';
+      const grid = el('div', 'store-grid');
+      for (const it of items) {
+        const b = el('div', 'store-item');
+        if (icons.has(it.id)) { const img = el('img', 'store-pic'); img.src = icons.get(it.id); img.alt = ''; b.append(img); }
+        b.append(el('span', 'store-name', it.name));
+        grid.append(b);
+      }
+      const head = el('div', 'store-head');
+      head.append(el('div', 'store-title', BAG.title), el('div', 'store-hint', items.length ? BAG.count(items.length) : STORE.none), button(BUTTON.close, 'primary', closeOverlay));
+      const c = card(head, grid);
+      c.classList.add('card-store');
     },
 
     // 短い知らせ（操作への返事）。少しで消える
@@ -172,8 +218,10 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 倉庫：道具を押して選ぶ。items：[{id, name}]、held：持っている id の並び
-    showStore(items, held, icons = new Map()) {
-      panel = 'store';
+    // opts：{ title, hint, prefix }。prefix は出来事の名前の頭（'store'＝倉庫、'stash'＝作業場所に置いた道具）
+    showStore(items, held, icons = new Map(), opts = {}) {
+      const prefix = opts.prefix || 'store';
+      panel = prefix;
       const grid = el('div', 'store-grid');
       storeButtons = new Map();
       for (const it of items) {
@@ -181,13 +229,13 @@ export function createUI(root, onAction, { screenPos } = {}) {
         b.type = 'button'; b.dataset.tool = it.id;
         if (icons.has(it.id)) { const img = el('img', 'store-pic'); img.src = icons.get(it.id); img.alt = ''; img.draggable = false; b.append(img); }
         b.append(el('span', 'store-name', it.name));
-        b.addEventListener('click', (e) => { e.preventDefault(); onAction('store:toggle:' + it.id); });
+        b.addEventListener('click', (e) => { e.preventDefault(); onAction(prefix + ':toggle:' + it.id); });
         storeButtons.set(it.id, b);
         grid.append(b);
       }
       storeHeld = el('div', 'store-held');
       const head = el('div', 'store-head');
-      head.append(el('div', 'store-title', STORE.title), el('div', 'store-hint', STORE.hint), button(BUTTON.storeDone, 'primary', () => { closeOverlay(); onAction('store:done'); }));
+      head.append(el('div', 'store-title', opts.title || STORE.title), el('div', 'store-hint', opts.hint || STORE.hint), button(opts.done || BUTTON.storeDone, 'primary', () => { closeOverlay(); onAction(prefix + ':done'); }));
       const c = card(head, grid, storeHeld);
       c.classList.add('card-store');
       ui.updateStore(held, items);
@@ -199,21 +247,6 @@ export function createUI(root, onAction, { screenPos } = {}) {
       storeHeld.textContent = STORE.held + '：' + (names.length ? names.join('・') : STORE.none);
     },
 
-    // 矢板置き場：長さを見て選ぶ。boards：[{id, mm}]
-    showBoards(gapMm, boards) {
-      panel = 'boards';
-      const row = el('div', 'boards-row');
-      for (const b of boards) {
-        const btn = el('button', 'board-item', BOARDS.length(b.mm));
-        btn.type = 'button'; btn.dataset.board = b.id;
-        btn.addEventListener('click', (e) => { e.preventDefault(); onAction('pick:' + b.id); });
-        row.append(btn);
-      }
-      const c = card(el('div', 'store-title', BOARDS.title), el('div', 'boards-gap', BOARDS.gap(gapMm)), row,
-        button(BUTTON.close, 'act', () => { closeOverlay(); }));
-      c.classList.add('card-store');
-    },
-
     showResult({ rank, lines }) {
       paused = true;
       const head = el('div', 'rank-row');
@@ -223,13 +256,23 @@ export function createUI(root, onAction, { screenPos } = {}) {
       c.classList.add('card-result');
     },
 
-    // 歩くスティックの輪（指を置いた所に出す）
-    setStick(s) {
-      stick.hidden = !s.active;
-      if (!s.active) return;
+    // 悪い結末（労災事故・現場退場）
+    showBad({ title, lines }) {
+      paused = true;
+      const c = card(el('div', 'bad-title', title), list('bad-lines', lines), button(BUTTON.retry, 'primary', () => onAction('retry')));
+      c.classList.add('card-stop', 'card-bad');
+    },
+
+    // 移動の丸（左下）と視点の丸（右下）。歩いている間は、いつも出しておく
+    setPads(visible, s, looking) {
+      stick.hidden = !visible; lookpad.hidden = !visible;
+      if (!visible) return;
       const base = root.getBoundingClientRect();
-      stick.style.left = (s.ox - base.left) + 'px'; stick.style.top = (s.oy - base.top) + 'px';
-      knob.style.transform = 'translate(' + (s.x * 40) + 'px,' + (s.y * 40) + 'px)';
+      const x = s.active ? s.ox - base.left : PAD; const y = s.active ? s.oy - base.top : base.height - PAD;
+      stick.style.left = x + 'px'; stick.style.top = y + 'px';
+      knob.style.transform = 'translate(' + (s.active ? s.x * 40 : 0) + 'px,' + (s.active ? s.y * 40 : 0) + 'px)';
+      stick.classList.toggle('is-on', !!s.active);
+      lookpad.classList.toggle('is-on', !!looking);
     },
 
     // 3Dの物に付ける札（数字や確認の印）。items：[{id, x, y, text, kind, event}]
@@ -261,7 +304,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
       for (const { who, node } of liveBubbles) {
         const p = screenPos(who);
         const x = Math.min(Math.max(p.x - base.left, 90), base.width - 90);
-        const y = Math.min(Math.max(p.y - base.top, 96), base.height - 60);
+        const y = Math.min(Math.max(p.y - base.top, 150), base.height - 60);   // 上のボタンの列には重ねない
         node.style.left = x + 'px'; node.style.top = y + 'px';
       }
     },

@@ -20,7 +20,8 @@ export async function loadModels() {
   const [people, hoe, tools] = await Promise.all([tryLoad('people'), tryLoad('hoe'), tryLoad('tools')]);
   const toolMap = new Map();
   if (tools) for (const child of [...tools.children]) if (child.name.startsWith('Tool_')) toolMap.set(child.name.slice(5), child);
-  return { worker: people ? people.getObjectByName('Worker') : null, hoe, tools: toolMap };
+  const iconMap = new Map([...toolMap].filter(([id]) => id !== 'bench'));   // 作業台は道具ではないので、絵は作らない
+  return { worker: people ? people.getObjectByName('Worker') : null, hoe, tools: toolMap, iconTools: iconMap };
 }
 
 // 作業員。向きの決まり：+z が前。脚と腕は、付け根で前後に振れる
@@ -40,25 +41,40 @@ export function personFromModel(template, colors = {}) {
   });
   const legL = root.getObjectByName('Worker_LegL'); const legR = root.getObjectByName('Worker_LegR');
   const armL = root.getObjectByName('Worker_ArmL'); const armR = root.getObjectByName('Worker_ArmR');
+  // ひざから下・ひじから先（古い模型には無い。無ければ、まっすぐのまま動かす）
+  const shinL = root.getObjectByName('Worker_ShinL'); const shinR = root.getObjectByName('Worker_ShinR');
+  const foreL = root.getObjectByName('Worker_ForearmL'); const foreR = root.getObjectByName('Worker_ForearmR');
+  const bend = (node, x) => { if (node) node.rotation.x = x; };
   const person = {
     root,
     pose: null,
-    // 模型の決まり：rotation.x は、＋が後ろ、－が前
+    // 模型の決まり：もも・上腕は rotation.x の＋が後ろ、－が前。ひざは＋で曲がり、ひじは－で曲がる
+    // phase：歩いた距離から出す足の振り。amount：0＝立ち止まり、1＝歩いている
     walk(phase, amount) {
-      const s = Math.sin(phase) * 0.55 * amount;
-      legL.rotation.x = s; legR.rotation.x = -s;
-      if (!person.pose) { armL.rotation.set(-s * 0.7, 0, 0); armR.rotation.set(s * 0.7, 0, 0); }
+      const s = Math.sin(phase); const c = Math.cos(phase);
+      legL.rotation.x = 0.5 * s * amount; legR.rotation.x = -0.5 * s * amount;
+      // 足を前へ運ぶ間（ももが後ろから前へ動く間）は、ひざを曲げて足を上げる
+      bend(shinL, (0.06 + 0.95 * Math.max(0, -c)) * amount);
+      bend(shinR, (0.06 + 0.95 * Math.max(0, c)) * amount);
+      if (!person.pose) {
+        // 腕は、同じ側の足と逆に振る。前へ出るときに、ひじが深く曲がる
+        armL.rotation.set(-0.42 * s * amount, 0, 0); armR.rotation.set(0.42 * s * amount, 0, 0);
+        bend(foreL, -(0.12 + (0.3 + 0.3 * Math.max(0, s)) * amount));
+        bend(foreR, -(0.12 + (0.3 + 0.3 * Math.max(0, -s)) * amount));
+      }
     },
-    // null＝歩きに合わせて振る／'carry'＝前で物を持つ／'raise'＝右手を上げる／'work'＝両手を前へ出す
+    // null＝歩きに合わせて振る／'carry'＝体の前で物を持つ／'raise'＝右手を上げる／'work'＝両手を前へ出す
     setPose(name) {
       person.pose = name;
-      if (name === 'carry') { armL.rotation.set(-0.95, 0, 0); armR.rotation.set(-0.95, 0, 0); }
-      else if (name === 'raise') { armL.rotation.set(0, 0, 0); armR.rotation.set(-2.7, 0, 0); }
-      else if (name === 'work') { armL.rotation.set(-1.2, 0, 0); armR.rotation.set(-1.35, 0, 0); }
-      else { armL.rotation.set(0, 0, 0); armR.rotation.set(0, 0, 0); }
+      if (name === 'carry') { armL.rotation.set(-0.5, 0, 0); armR.rotation.set(-0.5, 0, 0); bend(foreL, -1.15); bend(foreR, -1.15); }
+      else if (name === 'raise') { armL.rotation.set(0, 0, 0); armR.rotation.set(-2.6, 0, 0); bend(foreL, -0.12); bend(foreR, -0.3); }
+      else if (name === 'work') { armL.rotation.set(-0.95, 0, 0); armR.rotation.set(-1.05, 0, 0); bend(foreL, -0.7); bend(foreR, -0.75); }
+      else { armL.rotation.set(0, 0, 0); armR.rotation.set(0, 0, 0); bend(foreL, -0.12); bend(foreR, -0.12); }
     },
     place(x, y, z, facing) { root.position.set(x, y, z); if (facing !== undefined) root.rotation.y = Math.PI - facing; },
+    jointed: !!(shinL && foreL),
   };
+  person.setPose(null);
   return person;
 }
 
@@ -154,6 +170,7 @@ export function stockStore(toolMap, { x0, x1, z0, z1 }) {
   put('pump', sx + 0.3, 0.58, shelfZ, 0, Math.PI, 0); put('hose', sx + 1.0, 0.58, shelfZ); put('rope', sx + 1.6, 0.58, shelfZ); put('harigane', sx + 2.1, 0.58, shelfZ);
   put('drum', sx + 0.3, 1.13, shelfZ, 0, Math.PI, 0); put('drumBad', sx + 0.85, 1.13, shelfZ, 0, Math.PI, 0); put('cord', sx + 1.45, 1.13, shelfZ); put('marunoko', sx + 2.0, 1.13, shelfZ, 0, Math.PI, 0);
   put('scale', sx + 0.2, 1.68, shelfZ, 0, Math.PI, 0); put('receiver', sx + 0.5, 1.68, shelfZ, 0, Math.PI, 0); put('suiheiki', sx + 1.2, 1.68, shelfZ, 0, Math.PI, 0);
+  put('megane', sx + 2.3, 1.68, shelfZ, 0, Math.PI, 0); put('clamp', sx + 2.3, 1.13, shelfZ + 0.2, 0, 0.4, 0);
   for (let i = 0; i < 4; i++) put('kusabi', sx + 1.8 + i * 0.09, 1.68, shelfZ, Math.PI / 2, 0, 0);
   // 三脚の物と脚立は、右の床に
   put('laser', x1 - 0.75, 0, z1 - 1.25, 0, Math.PI, 0); put('level', x1 - 1.55, 0, z1 - 1.3, 0, Math.PI, 0); put('kyatatsu', x1 - 0.55, 0, z1 - 0.5, 0, Math.PI / 2, 0);

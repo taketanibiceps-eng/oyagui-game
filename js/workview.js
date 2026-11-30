@@ -13,6 +13,12 @@ const TIP_B = BAY.pileB - BAY.flange / 2;
 const MID = (TIP_A + TIP_B) / 2;
 const BOARD_Z = WALL - 0.045;                 // 矢板の入る位置（フランジの裏）
 const HOLD_Z = WALL + 0.3;                    // 矢板を手前で持っている位置
+const SWING_Z = WALL + 0.5;                   // 片側だけ入れたとき、もう片方の端が出ている位置
+// 杭のわきから、溝をのぞく視点。pile：'A'（左の杭）｜'B'（右の杭）
+export function sideCam(pile) {
+  const tip = pile === 'A' ? TIP_A : TIP_B; const dir = pile === 'A' ? 1 : -1;
+  return { pos: [tip + dir * 0.95, VIEW.cy + 0.2, WALL + 0.6], look: [tip - dir * 0.03, VIEW.cy, WALL - 0.13], tip, x: tip + dir * 0.06 };
+}
 export const VIEW = { cx: (BAY.pileA + BAY.pileB) / 2, cy: -1.9, z: WALL, w: 2.15, h: 1.3 };   // 上に余白をとる（1枚目の矢板とくさびが、右上のボタンの下に来ないように）
 
 const rowTop = (row) => BAY.top - row * BOARD_H;
@@ -76,6 +82,8 @@ function toolModel(id) {
     add(new THREE.CylinderGeometry(0.018, 0.02, 0.85, 8), id === 'kakeya' ? wood : lambert(0x9a6a3a), 0, 0.43, 0);
   } else if (id === 'kusabi') {
     add(new THREE.BoxGeometry(0.05, 0.14, 0.035), wood, 0, 0.07, 0);
+  } else if (id === 'suiheiki') {
+    add(new THREE.BoxGeometry(0.6, 0.05, 0.022), lambert(0xc9ced4), 0, 0.025, 0);
   } else if (id === 'scale') {
     add(new THREE.BoxGeometry(0.07, 0.07, 0.035), lambert(0xf2c21a), 0, 0.035, 0);
   }
@@ -128,8 +136,8 @@ export function createWorkView(soil, toolModels = new Map()) {
   }
   const fixed = [];                 // はめ終わった矢板
   let held = null;                  // いま扱っている矢板
-  const handMark = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.13, 0.05), lambert(0xf3f1ea));
-  handMark.visible = false; root.add(handMark);
+  // 矢板を持っている相番者の手（2つ）
+  const handMarks = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 0.06), lambert(0xf3f1ea)); m.visible = false; root.add(m); return m; });
   const wedgeGeo = new THREE.BoxGeometry(0.05, 0.13, 0.05);
   const wedges = [];
   // 立てかけてある、次の矢板
@@ -141,7 +149,7 @@ export function createWorkView(soil, toolModels = new Map()) {
 
   // ---- 手に持つ道具 ----
   const tools = {};
-  for (const id of ['dobera', 'kensaki', 'kaku', 'tsuruhashi', 'kakeya', 'hammer', 'kusabi', 'scale']) {
+  for (const id of ['dobera', 'kensaki', 'kaku', 'tsuruhashi', 'kakeya', 'hammer', 'kusabi', 'scale', 'suiheiki']) {
     // 模型があればそれを使う（先が原点、柄は +y という決まりは同じ）。無ければ箱で組んだ仮の形
     if (toolModels.has(id)) { tools[id] = new THREE.Group(); const m = toolModels.get(id).clone(true); m.position.set(0, 0, 0); tools[id].add(m); tools[id].visible = false; }
     else tools[id] = toolModel(id);
@@ -152,6 +160,7 @@ export function createWorkView(soil, toolModels = new Map()) {
   const quat = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0);
   let swingT = 0;
+  let flash = null;
   // 巻き尺のテープ
   const tape = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, 0.004), lambert(0xf2c21a));
   tape.visible = false; root.add(tape);
@@ -168,6 +177,8 @@ export function createWorkView(soil, toolModels = new Map()) {
 
     // 手に持つ道具を、壁の (x, y) に当てて見せる。point が null なら隠す。busy＝使っている最中
     setTool(id, point, busy, dt) {
+      if (flash) { flash.t -= dt; if (flash.t <= 0) flash = null; }
+      if (flash && !point) { id = flash.id; point = flash.point; busy = true; }
       for (const [k, g] of Object.entries(tools)) g.visible = k === id && !!point;
       if (!tools[id] || !point) return;
       const g = tools[id];
@@ -177,10 +188,12 @@ export function createWorkView(soil, toolModels = new Map()) {
       quat.setFromUnitVectors(UP, HANDLE);
       g.quaternion.copy(quat);
       const lift = id === 'kakeya' || id === 'hammer' ? 0.12 : 0.02;
-      g.position.set(point.x + HANDLE.x * wob, point.y + HANDLE.y * wob + (id === 'kakeya' || id === 'hammer' ? -0.02 : 0), WALL + lift + HANDLE.z * wob);
+      g.position.set(point.x + HANDLE.x * wob, point.y + HANDLE.y * wob + (id === 'kakeya' || id === 'hammer' ? -0.02 : 0), (point.z === undefined ? WALL : point.z) + lift + HANDLE.z * wob);
     },
     // 掛矢・ハンマーを振った（1回）
     strike() { swingT += 1; },
+    // スコップ・つるはしを1回入れた：その場所に道具を少しの間見せる
+    dig(id, point) { flash = { id, point, t: 0.28 }; },
 
     setTape(y) {
       tape.visible = y !== null;
@@ -206,31 +219,46 @@ export function createWorkView(soil, toolModels = new Map()) {
       held.visible = true;
       const res = fit.result();
       const p = fit.progress();
-      const a0 = Math.asin(Math.min(0.95, (HOLD_Z - BOARD_Z) / length));     // 片側だけ入れたときの傾き
+      const a0 = Math.asin(Math.min(0.95, (SWING_Z - BOARD_Z) / length));    // 片側だけ入れたとき：もう片方は手前に出ている
+      const yIn = boardY(row, res.gapAbove);
+      const r0 = Math.asin(Math.min(0.3, Math.max(0, yIn - (BAY.bottom + 0.16))) / length);   // …そして下がっている（斜め）
       const yHold = Math.max(boardY(row, 0.06) - 0.1, BAY.bottom + 0.22);   // 一番下の段でも、画面の中で持てる高さにする
       const xIn = TIP_A - (length - (TIP_B - TIP_A)) - 0.005;                // 左の端を、溝の奥まで入れた位置
-      let lx; let lz; let ang; let y;
-      if (fit.phase === 'grip') { lx = MID - length / 2; lz = HOLD_Z; ang = 0; y = yHold; }
-      else if (fit.phase === 'tilt') { const t = p.tilt; lx = (MID - length / 2) + (xIn - (MID - length / 2)) * t; lz = HOLD_Z + (BOARD_Z - HOLD_Z) * t; ang = a0 * t; y = yHold + (boardY(row, res.gapAbove) - yHold) * t; }
-      else if (fit.phase === 'swing') { lx = xIn; lz = BOARD_Z; ang = a0 * (1 - p.swing); y = boardY(row, res.gapAbove); }
-      else { lx = MID + fit.offset - length / 2; lz = BOARD_Z; ang = 0; y = boardY(row, res.gapAbove); }
-      held.rotation.y = -ang;
-      held.position.set(lx + Math.cos(ang) * length / 2, y, lz + Math.sin(ang) * length / 2);
+      let lx; let lz; let ang; let roll; let y;
+      if (fit.phase === 'grip') { lx = MID - length / 2; lz = HOLD_Z; ang = 0; roll = 0; y = yHold; }
+      else if (fit.phase === 'tilt') { const t = p.tilt; lx = (MID - length / 2) + (xIn - (MID - length / 2)) * t; lz = HOLD_Z + (BOARD_Z - HOLD_Z) * t; ang = a0 * t; roll = r0 * t; y = yHold + (yIn - yHold) * t; }
+      else if (fit.phase === 'swing') { lx = xIn; lz = BOARD_Z; ang = a0 * (1 - p.swing); roll = r0 * (1 - p.swing); y = yIn; }
+      else { lx = MID + fit.offset - length / 2; lz = BOARD_Z; ang = 0; roll = 0; y = yIn; }
+      if (fit.phase === 'lift' || fit.phase === 'back') { const g = fit.gaps(); y = boardY(row, g.left); roll = Math.asin((g.right - g.left) / length); }   // 左右の隙間の差だけ傾く
+      // 左の端（差し込んだ側）を支点に、手前へ ang、下へ roll だけ傾ける
+      const dx = Math.cos(roll) * Math.cos(ang); const dy = -Math.sin(roll); const dz = Math.cos(roll) * Math.sin(ang);
+      held.rotation.set(0, -ang, -roll, 'YZX');
+      held.position.set(lx + dx * length / 2, y + dy * length / 2, lz + dz * length / 2);
       return { left: lx, right: lx + length, y, z: lz };
     },
     hideFit() { if (held) held.visible = false; },
     // はめ終わった矢板として残す
-    fixBoard(row, length, offset, gapAbove) {
+    fixBoard(row, length, offset, gapAbove, tilt = 0) {
       const m = makeBoard(length);
-      m.position.set(MID + offset, boardY(row, gapAbove), BOARD_Z);
+      m.position.set(MID + offset, boardY(row, gapAbove - Math.abs(tilt) / 2), BOARD_Z);
+      m.rotation.z = Math.asin(tilt / length);
       root.add(m); fixed.push(m);
       if (held) held.visible = false;
     },
+    // 入れた矢板とくさびを全部外す（入れ直し）
+    clearBoards() {
+      for (const m of fixed) root.remove(m);
+      fixed.length = 0;
+      for (const w of wedges) w.m.visible = false;
+      if (held) held.visible = false;
+    },
 
-    // 叩く所に置いた手（t：矢板の上の位置 0〜1）。null で消す
-    setHandMark(row, length, offset, t) {
-      handMark.visible = t !== null;
-      if (t !== null) handMark.position.set(MID + offset - length / 2 + t * length, boardY(row) + 0.01, WALL + 0.0);
+    // 矢板を持っている手（ts：矢板の上の位置 0〜1 の並び）。null で消す
+    setHands(row, length, offset, ts) {
+      handMarks.forEach((m, i) => {
+        m.visible = !!ts && ts[i] !== undefined;
+        if (m.visible) m.position.set(MID + offset - length / 2 + ts[i] * length, boardY(row) - 0.01, WALL + 0.005);
+      });
     },
     // くさび。state：-1＝無し、0〜2＝叩いた回数
     setWedge(row, side, state) {

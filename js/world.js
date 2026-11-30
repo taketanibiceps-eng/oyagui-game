@@ -3,18 +3,21 @@
 
 export const SITE = { x0: -20, x1: 20, z0: -15, z1: 15 };
 export const PIT = { x0: 4, x1: 18, z0: -7, z1: 5, depth: 2.4 };      // 掘削
-export const RAMP = { x0: -4, x1: 4, z0: -2.5, z1: 0.5 };             // スロープ（西の端が地上、東の端が掘削底）
+export const RAMP = { x0: -4, x1: 4, z0: -2.5, z1: 0.5 };             // のり面（重機のスロープ）。人は歩かない
+// 昇降階段：掘削の南の壁ぞい。東の端（x1）が上で、踊り場から地上へつながる
+export const STAIR = { x0: 11.0, x1: 15.8, z0: 3.9, z1: 4.9 };
+export const LANDING = { x0: 15.8, x1: 17.2, z0: 3.9, z1: 5.6 };
 export const BODY = 0.35;                                             // 人の体の半径
 export const REACH = 1.8;                                             // 相手に届く距離
-export const HOE = { x: 14.5, z: 1.0, radius: 3.5 };                  // バックホウと旋回範囲
+export const HOE = { x: 15.0, z: -1.5, radius: 3.5 };                 // バックホウと旋回範囲
 
 // 近づいて用を足す相手（立つ場所）
 export const PLACES = {
   office: { x: -12, z: -9, level: 'ground' },     // 作業主任者
   store: { x: -15, z: 6.4, level: 'ground' },     // 倉庫の棚
-  boards: { x: 6.4, z: 1.6, level: 'pit' },       // 矢板置き場
+  bench: { x: 11.5, z: 9.7, level: 'ground' },    // 矢板を切る作業台（矢板置き場のとなり）
+  panel: { x: 6.5, z: 10.4, level: 'ground' },    // 分電盤
   bay: { x: 9.75, z: -5.7, level: 'pit' },        // 3番と4番の杭の間
-  panel: { x: 1.5, z: -9.5, level: 'ground' },    // 分電盤
   tank: { x: 1.2, z: 7.4, level: 'ground' },      // 排水先のタンク
 };
 
@@ -23,39 +26,57 @@ export const BLOCKS = [
   { id: 'office', level: 'ground', x0: -18, x1: -13, z0: -13, z1: -10 },
   { id: 'foreman', level: 'ground', x0: -12.3, x1: -11.7, z0: -9.9, z1: -9.3 },
   { id: 'store', level: 'ground', x0: -18, x1: -12, z0: 7, z1: 9.4 },
-  { id: 'panel', level: 'ground', x0: 1.2, x1: 1.8, z0: -10.5, z1: -10.1 },
+  { id: 'panel', level: 'ground', x0: 6.2, x1: 6.8, z0: 10.9, z1: 11.3 },
   { id: 'tank', level: 'ground', x0: 0, x1: 2.4, z0: 8, z1: 9.5 },
-  { id: 'boards', level: 'pit', x0: 5.6, x1: 7.2, z0: 2.2, z1: 3.4 },
+  { id: 'bench', level: 'ground', x0: 10.9, x1: 12.1, z0: 8.4, z1: 8.85 },
+  { id: 'stock', level: 'ground', x0: 13.0, x1: 14.9, z0: 8.2, z1: 9.0 },
   { id: 'hoe', level: 'pit', x0: HOE.x - 1.2, x1: HOE.x + 1.2, z0: HOE.z - 1.2, z1: HOE.z + 1.2 },
 ];
 
 const inRect = (x, z, r, pad = 0) => x >= r.x0 - pad && x <= r.x1 + pad && z >= r.z0 - pad && z <= r.z1 + pad;
+const STAIR_EDGE = 0.1;      // 階段と踊り場の、手すりぶんの幅
 
-// その場所がどこに当たるか：ground（地上）／ramp（スロープ）／pit（掘削底）／void（立てない所）
+// その場所がどこに当たるか：
+// ground（地上）／landing（階段の踊り場）／stair（昇降階段）／ramp（のり面）／pit（掘削底）／void（立てない所）
 export function zoneOf(x, z) {
   if (x < SITE.x0 + BODY || x > SITE.x1 - BODY || z < SITE.z0 + BODY || z > SITE.z1 - BODY) return 'void';
+  if (x >= LANDING.x0 && x <= LANDING.x1 - STAIR_EDGE && z >= LANDING.z0 + STAIR_EDGE && z <= LANDING.z1) return 'landing';
+  if (x >= STAIR.x0 && x < STAIR.x1 && z >= STAIR.z0 + STAIR_EDGE && z <= STAIR.z1 - STAIR_EDGE) return 'stair';
   const mouth = z >= RAMP.z0 + BODY && z <= RAMP.z1 - BODY;
   if (mouth && x >= RAMP.x0 && x < RAMP.x1) return 'ramp';
-  if (x >= (mouth ? PIT.x0 : PIT.x0 + BODY) && x <= PIT.x1 - BODY && z >= PIT.z0 + BODY && z <= PIT.z1 - BODY) return 'pit';
+  if (x >= (mouth ? PIT.x0 : PIT.x0 + BODY) && x <= PIT.x1 - BODY && z >= PIT.z0 + BODY && z <= PIT.z1 - BODY) {
+    // 階段と踊り場の下・わきには立てない（階段の下の端からだけ出入りする）
+    if (x >= STAIR.x0 && z >= STAIR.z0 - BODY) return 'void';
+    return 'pit';
+  }
   if (inRect(x, z, PIT, BODY)) return 'void';
   if (x >= RAMP.x0 && x <= RAMP.x1 && z >= RAMP.z0 - BODY && z <= RAMP.z1 + BODY) return 'void';
   return 'ground';
 }
 
+const stairY = (x) => -PIT.depth * (STAIR.x1 - x) / (STAIR.x1 - STAIR.x0);
+
 export function groundY(x, z) {
   const zone = zoneOf(x, z);
   if (zone === 'pit') return -PIT.depth;
   if (zone === 'ramp') return -PIT.depth * (x - RAMP.x0) / (RAMP.x1 - RAMP.x0);
+  if (zone === 'stair') return stairY(x);
   return 0;
 }
 
 const levelOf = (zone) => (zone === 'pit' ? 'pit' : 'ground');
-const NEXT = { ground: ['ground', 'ramp'], ramp: ['ground', 'ramp', 'pit'], pit: ['pit', 'ramp'] };
+const NEXT = {
+  ground: ['ground', 'ramp', 'landing'],
+  landing: ['landing', 'ground', 'stair'],
+  stair: ['stair', 'landing', 'pit'],
+  ramp: ['ground', 'ramp', 'pit'],
+  pit: ['pit', 'ramp', 'stair'],
+};
 
 function canStand(x, z, from) {
   const zone = zoneOf(x, z);
   if (zone === 'void' || !NEXT[from].includes(zone)) return false;
-  if (zone === 'ramp') return true;
+  if (zone === 'ramp' || zone === 'stair' || zone === 'landing') return true;
   const level = levelOf(zone);
   return !BLOCKS.some((b) => b.level === level && inRect(x, z, b, BODY));
 }
@@ -94,6 +115,8 @@ export function nearest(pos) {
 
 // 地面そのものの高さ（体の幅を考えない）。カメラが土の中に入らないようにするのに使う
 export function surfaceY(x, z) {
+  if (inRect(x, z, LANDING)) return 0;
+  if (inRect(x, z, STAIR)) return stairY(x);
   if (inRect(x, z, PIT)) return -PIT.depth;
   if (inRect(x, z, RAMP)) return -PIT.depth * (x - RAMP.x0) / (RAMP.x1 - RAMP.x0);
   return 0;

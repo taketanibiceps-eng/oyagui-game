@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
-import { SITE, PIT, RAMP, BLOCKS } from './world.js';
+import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
 import { soilTexture, labelPlane } from './textures.js';
@@ -268,10 +268,14 @@ export function buildSite() {
     sign.position.set(cx, 1.42, cz + 0.16); sign.userData.keep = true; g.add(sign);
     const t = BLOCKS.find((k) => k.id === 'tank');
     box(t.x1 - t.x0, 1.2, t.z1 - t.z0, M.tank, (t.x0 + t.x1) / 2, 0.6, (t.z0 + t.z1) / 2, true);
-    const s = BLOCKS.find((k) => k.id === 'boards');
-    for (let i = 0; i < 6; i++) box(s.x1 - s.x0 - 0.1, 0.06, BOARD_H, M.wood, (s.x0 + s.x1) / 2, -PIT.depth + 0.11 + (i % 3) * 0.065, s.z0 + 0.2 + Math.floor(i / 3) * 0.3 + 0.12, true);
-    box(0.1, 0.08, s.z1 - s.z0, M.fenceBase, s.x0 + 0.3, -PIT.depth + 0.04, (s.z0 + s.z1) / 2);
-    box(0.1, 0.08, s.z1 - s.z0, M.fenceBase, s.x1 - 0.3, -PIT.depth + 0.04, (s.z0 + s.z1) / 2);
+    // 矢板置き場：掘削の肩から離した地上に、平積み（作業台のとなり）
+    const s = BLOCKS.find((k) => k.id === 'stock');
+    for (let i = 0; i < 9; i++) box(s.x1 - s.x0 - 0.1, 0.06, BOARD_H, M.wood, (s.x0 + s.x1) / 2, 0.11 + (i % 3) * 0.065, s.z0 + 0.14 + Math.floor(i / 3) * 0.27, true);
+    box(0.1, 0.08, s.z1 - s.z0, M.fenceBase, s.x0 + 0.3, 0.04, (s.z0 + s.z1) / 2);
+    box(0.1, 0.08, s.z1 - s.z0, M.fenceBase, s.x1 - 0.3, 0.04, (s.z0 + s.z1) / 2);
+    const stockSign = labelPlane('矢板置き場', { width: 0.9, height: 0.22, bg: '#ffffff', fg: '#14254a' });
+    stockSign.position.set((s.x0 + s.x1) / 2, 0.55, s.z1 + 0.02); stockSign.userData.keep = true; g.add(stockSign);
+    box(0.05, 0.66, 0.05, M.fenceBase, (s.x0 + s.x1) / 2, 0.33, s.z1);
   }
 
   // ---- 仮囲い ----
@@ -291,13 +295,50 @@ export function buildSite() {
       for (let i = 0; i <= n; i++) box(0.045, 1.05, 0.045, M.yellow, x0 + (x1 - x0) * i / n, 0.52, z0 + (z1 - z0) * i / n);
     };
     const o = 0.45;
-    rail(PIT.x0 - o, PIT.z0 - o, PIT.x1 + o, PIT.z0 - o); rail(PIT.x0 - o, PIT.z1 + o, PIT.x1 + o, PIT.z1 + o);
+    rail(PIT.x0 - o, PIT.z0 - o, PIT.x1 + o, PIT.z0 - o);
+    rail(PIT.x0 - o, PIT.z1 + o, LANDING.x0 - 0.05, PIT.z1 + o); rail(LANDING.x1 + 0.05, PIT.z1 + o, PIT.x1 + o, PIT.z1 + o);
     rail(PIT.x1 + o, PIT.z0 - o, PIT.x1 + o, PIT.z1 + o);
     rail(PIT.x0 - o, PIT.z0 - o, PIT.x0 - o, RAMP.z0 - o); rail(PIT.x0 - o, RAMP.z1 + o, PIT.x0 - o, PIT.z1 + o);
     rail(RAMP.x0, RAMP.z0 - o, PIT.x0 - o, RAMP.z0 - o); rail(RAMP.x0, RAMP.z1 + o, PIT.x0 - o, RAMP.z1 + o);
     for (const [x, z] of [[RAMP.x0 - 0.6, RAMP.z0 - 0.5], [RAMP.x0 - 0.6, RAMP.z1 + 0.5]]) {
       const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.6, 10), M.cone); c.position.set(x, 0.3, z); c.castShadow = true; g.add(c);
     }
+  }
+
+  // ---- 昇降階段（南の壁ぞい。東の端が上で、踊り場から地上へ）----
+  {
+    const n = 12; const run = (STAIR.x1 - STAIR.x0) / n; const rise = PIT.depth / n;
+    const zc = (STAIR.z0 + STAIR.z1) / 2; const wid = STAIR.z1 - STAIR.z0 - 0.1;
+    for (let i = 0; i < n; i++) box(run + 0.02, 0.04, wid, M.shelf, STAIR.x1 - (i + 0.5) * run, -(i + 1) * rise + rise * 0.5 + 0.0, zc, true);
+    const len = Math.hypot(STAIR.x1 - STAIR.x0, PIT.depth); const ang = Math.atan2(PIT.depth, STAIR.x1 - STAIR.x0);
+    const sloped = (h, y, z, mat, th = 0.05) => { const m = box(len, h, th, mat, (STAIR.x0 + STAIR.x1) / 2, y, z, true); m.rotation.z = ang; return m; };
+    for (const z of [STAIR.z0 + 0.03, STAIR.z1 - 0.03]) {
+      sloped(0.16, -PIT.depth / 2 - 0.1, z, M.fenceBase);            // けた
+      sloped(0.045, -PIT.depth / 2 + 1.0, z, M.yellow, 0.045);       // 手すり
+      sloped(0.04, -PIT.depth / 2 + 0.55, z, M.yellow, 0.04);        // 中さん
+      for (let i = 0; i <= 4; i++) { const x = STAIR.x0 + (STAIR.x1 - STAIR.x0) * i / 4; const y0 = -PIT.depth * (STAIR.x1 - x) / (STAIR.x1 - STAIR.x0); box(0.045, 1.05, 0.045, M.yellow, x, y0 + 0.5, z); }
+    }
+    for (const x of [STAIR.x0 + 1.6, STAIR.x0 + 3.2]) { const y0 = -PIT.depth * (STAIR.x1 - x) / (STAIR.x1 - STAIR.x0); for (const z of [STAIR.z0 + 0.03, STAIR.z1 - 0.03]) box(0.06, y0 + PIT.depth, 0.06, M.fenceBase, x, (y0 - PIT.depth) / 2, z); }
+    // 踊り場
+    const lx = (LANDING.x0 + LANDING.x1) / 2; const lz = (LANDING.z0 + LANDING.z1) / 2;
+    box(LANDING.x1 - LANDING.x0, 0.06, LANDING.z1 - LANDING.z0, M.shelf, lx, -0.03, lz, true);
+    for (const [x, z] of [[LANDING.x0 + 0.05, LANDING.z0 + 0.05], [LANDING.x1 - 0.05, LANDING.z0 + 0.05], [LANDING.x0 + 0.05, PIT.z1 - 0.2], [LANDING.x1 - 0.05, PIT.z1 - 0.2]]) box(0.07, PIT.depth, 0.07, M.fenceBase, x, -PIT.depth / 2, z);
+    const hand = (x0, z0, x1, z1) => { const l = Math.hypot(x1 - x0, z1 - z0); const along = Math.abs(x1 - x0) > Math.abs(z1 - z0); for (const y of [0.55, 1.0]) box(along ? l : 0.04, 0.04, along ? 0.04 : l, M.yellow, (x0 + x1) / 2, y, (z0 + z1) / 2); box(0.045, 1.05, 0.045, M.yellow, x0, 0.52, z0); box(0.045, 1.05, 0.045, M.yellow, x1, 0.52, z1); };
+    hand(LANDING.x0, LANDING.z0 + 0.03, LANDING.x1 - 0.03, LANDING.z0 + 0.03);     // 北
+    hand(LANDING.x1 - 0.03, LANDING.z0 + 0.03, LANDING.x1 - 0.03, LANDING.z1);     // 東
+    hand(LANDING.x0 + 0.03, STAIR.z1, LANDING.x0 + 0.03, LANDING.z1);              // 西（階段の口より南）
+    const sign = labelPlane('昇降階段', { width: 1.0, height: 0.3, bg: '#1e8e4e', fg: '#ffffff' });
+    sign.position.set(lx, 1.55, LANDING.z1 + 0.25); sign.userData.keep = true; g.add(sign);
+    for (const x of [LANDING.x0 + 0.1, LANDING.x1 - 0.1]) box(0.05, 1.75, 0.05, M.fenceBase, x, 0.87, LANDING.z1 + 0.25);
+  }
+
+  // ---- のり面の入口：重機の通路（人は歩かない）----
+  {
+    const zc = (RAMP.z0 + RAMP.z1) / 2;
+    const sign = labelPlane('重機通路 歩行禁止', { width: 1.5, height: 0.34, bg: '#c0392b', fg: '#ffffff' });
+    sign.position.set(RAMP.x0 - 0.9, 1.25, zc); sign.rotation.y = -Math.PI / 2; sign.userData.keep = true; g.add(sign);
+    for (const z of [zc - 0.7, zc + 0.7]) box(0.05, 1.4, 0.05, M.fenceBase, RAMP.x0 - 0.9, 0.7, z);
+    box(0.04, 0.04, RAMP.z1 - RAMP.z0 + 0.6, M.cone, RAMP.x0 - 0.6, 0.62, zc);     // コーンバー
   }
 
   const merged = mergeStatic(g);

@@ -86,6 +86,8 @@ export function createSound(AudioCtor) {
     } else if (name === 'ack') {              // 了解：短いホーン
       tone({ frequency: 392, seconds: 0.2, type: 'square', gain: 0.08 });
       tone({ frequency: 494, seconds: 0.2, type: 'square', gain: 0.06 });
+    } else if (name === 'dig') {              // スコップを入れる：ざくっ
+      tone({ frequency: 210, seconds: 0.09, type: 'sawtooth', gain: 0.09, slideTo: 90 });
     } else if (name === 'step') {             // 足音：ごく短い低い音
       tone({ frequency: 95, seconds: 0.06, type: 'triangle', gain: 0.07, slideTo: 60 });
     } else if (name === 'thud') {             // 掛矢で叩く・物を置く：低く短い音
