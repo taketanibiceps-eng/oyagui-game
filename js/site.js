@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
-import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS } from './world.js';
+import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, TOOL_SPOT } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
 import { soilTexture, labelPlane } from './textures.js';
@@ -322,9 +322,6 @@ export function buildSite() {
     rail(PIT.x1 + o, PIT.z0 - o, PIT.x1 + o, PIT.z1 + o);
     rail(PIT.x0 - o, PIT.z0 - o, PIT.x0 - o, RAMP.z0 - o); rail(PIT.x0 - o, RAMP.z1 + o, PIT.x0 - o, PIT.z1 + o);
     rail(RAMP.x0, RAMP.z0 - o, PIT.x0 - o, RAMP.z0 - o); rail(RAMP.x0, RAMP.z1 + o, PIT.x0 - o, RAMP.z1 + o);
-    for (const [x, z] of [[RAMP.x0 - 0.6, RAMP.z0 - 0.5], [RAMP.x0 - 0.6, RAMP.z1 + 0.5]]) {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.6, 10), M.cone); c.position.set(x, 0.3, z); c.castShadow = true; g.add(c);
-    }
   }
 
   // ---- 昇降階段（南の壁ぞい。東の端が上で、踊り場から地上へ）----
@@ -350,17 +347,44 @@ export function buildSite() {
     hand(LANDING.x1 - 0.03, LANDING.z0 + 0.03, LANDING.x1 - 0.03, LANDING.z1);     // 東
     hand(LANDING.x0 + 0.03, STAIR.z1, LANDING.x0 + 0.03, LANDING.z1);              // 西（階段の口より南）
     const sign = labelPlane('昇降階段', { width: 1.0, height: 0.3, bg: '#1e8e4e', fg: '#ffffff' });
-    sign.position.set(lx, 1.55, LANDING.z1 + 0.25); sign.userData.keep = true; g.add(sign);
-    for (const x of [LANDING.x0 + 0.1, LANDING.x1 - 0.1]) box(0.05, 1.75, 0.05, M.fenceBase, x, 0.87, LANDING.z1 + 0.25);
+    sign.position.set(lx, 2.75, LANDING.z1 + 0.25); sign.userData.keep = true; g.add(sign);      // 歩いている人の顔に重ならない高さ
+    for (const x of [LANDING.x0 + 0.1, LANDING.x1 - 0.1]) box(0.05, 2.95, 0.05, M.fenceBase, x, 1.47, LANDING.z1 + 0.25);
   }
 
-  // ---- のり面の入口：重機の通路（人は歩かない）----
+  // ---- 安全通路（詰所・車の前から、昇降階段まで）と、道具置き場 ----
   {
-    const zc = (RAMP.z0 + RAMP.z1) / 2;
-    const sign = labelPlane('重機通路 歩行禁止', { width: 1.5, height: 0.34, bg: '#c0392b', fg: '#ffffff' });
-    sign.position.set(RAMP.x0 - 0.9, 1.25, zc); sign.rotation.y = -Math.PI / 2; sign.userData.keep = true; g.add(sign);
-    for (const z of [zc - 0.7, zc + 0.7]) box(0.05, 1.4, 0.05, M.fenceBase, RAMP.x0 - 0.9, 0.7, z);
-    box(0.04, 0.04, RAMP.z1 - RAMP.z0 + 0.6, M.cone, RAMP.x0 - 0.6, 0.62, zc);     // コーンバー
+    const green = new THREE.MeshLambertMaterial({ color: 0x2f9e5b });
+    const white = new THREE.MeshLambertMaterial({ color: 0xf4f4f0 });
+    const strip = (x0, x1, z0, z1) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), green);
+      m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, 0.015, (z0 + z1) / 2); g.add(m);
+    };
+    const line = (x0, x1, z0, z1) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), white); m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, 0.02, (z0 + z1) / 2); g.add(m); };
+    for (const [x0, x1, z0, z1] of SAFE_PATH) {
+      strip(x0, x1, z0, z1);
+      const along = (x1 - x0) > (z1 - z0);
+      if (along) { line(x0, x1, z0, z0 + 0.08); line(x0, x1, z1 - 0.08, z1); } else { line(x0, x0 + 0.08, z0, z1); line(x1 - 0.08, x1, z0, z1); }
+    }
+    // 看板は、人の頭より高い所に出す
+    const post = (text, x, z, ry, bg = '#1e8e4e') => {
+      const sign = labelPlane(text, { width: 1.3, height: 0.36, bg, fg: '#ffffff' });
+      sign.position.set(x, 2.75, z); sign.rotation.y = ry; sign.userData.keep = true; g.add(sign);
+      const back = labelPlane(text, { width: 1.3, height: 0.36, bg, fg: '#ffffff' });
+      back.position.set(x, 2.75, z); back.rotation.y = ry + Math.PI; back.userData.keep = true; g.add(back);
+      for (const d of [-0.6, 0.6]) box(0.05, 2.95, 0.05, M.fenceBase, x + Math.cos(ry) * d, 1.47, z - Math.sin(ry) * d);
+    };
+    post('安全通路', -8.0, -4.6, 0);
+    post('安全通路', 4.0, 7.3, 0);
+    post('安全通路', -8.0, 7.3, 0);
+    // 道具置き場（青いシート）：ここに置いた道具は、作業中に使える
+    const sheet = new THREE.MeshLambertMaterial({ color: 0x2c6fb3 });
+    for (const [id, r] of Object.entries(TOOL_SPOT)) {
+      box(r.x1 - r.x0, 0.02, r.z1 - r.z0, sheet, (r.x0 + r.x1) / 2, r.y + 0.01, (r.z0 + r.z1) / 2);
+      const sign = labelPlane('道具置き場', { width: 0.9, height: 0.24, bg: '#2c6fb3', fg: '#ffffff' });
+      if (id === 'bench') { sign.position.set((r.x0 + r.x1) / 2, 0.5, r.z0 - 0.02); sign.rotation.y = Math.PI; }
+      else { sign.position.set((r.x0 + r.x1) / 2, r.y + 0.75, r.z0 + 0.03); }
+      sign.userData.keep = true; g.add(sign);
+    }
   }
 
   const merged = mergeStatic(g);

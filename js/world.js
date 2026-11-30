@@ -22,6 +22,18 @@ export const PLACES = {
   tank: { x: 1.2, z: 7.4, level: 'ground' },      // 排水先のタンク
 };
 
+// 安全通路（緑の帯）：詰所・車の前 → 南へ → 掘削の南を東へ → 昇降階段の踊り場。[x0, x1, z0, z1]
+export const SAFE_PATH = [
+  [-8.6, -7.4, -5.0, 7.1],
+  [-8.6, 17.2, 5.9, 7.1],
+  [15.9, 17.1, 5.6, 5.9],
+];
+// 道具置き場（青いシート）。ここに置いた道具は、その作業場所で使える
+export const TOOL_SPOT = {
+  bench: { x0: 9.0, x1: 10.6, z0: 8.3, z1: 9.4, y: 0 },
+  bay: { x0: 7.3, x1: 8.9, z0: -6.5, z1: -5.4, y: -PIT.depth },
+};
+
 // 通れない物
 export const BLOCKS = [
   { id: 'office', level: 'ground', x0: -18, x1: -13, z0: -13, z1: -10 },

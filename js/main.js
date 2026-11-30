@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as T from './text.js';
 import { createFlow, BOARDS_TOTAL } from './flow.js';
-import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, groundY, surfaceY, zoneOf, inSwing, nearest } from './world.js';
+import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, TOOL_SPOT, groundY, surfaceY, zoneOf, inSwing, nearest } from './world.js';
 import { createWalker } from './walk.js';
 import { TOOLS, GEAR, CARRY_MAX, createInventory, judge, judgeGear, toolName } from './tools.js';
 import { BAY, createSoil, rectOf, pileId } from './soil.js';
@@ -290,6 +290,23 @@ async function boot() {
   }
   // 作業場所で、道具を「置く・持つ」板に出す並び
   const stashItems = (place) => TOOLS.filter((t) => inventory.has(t.id) || stash[place].includes(t.id));
+  // 道具置き場に置いてある道具を、シートの上に並べて見せる
+  const LONG = ['dobera', 'kensaki', 'kaku', 'joren', 'tsuruhashi', 'bar', 'kakeya', 'hammer', 'tsukibo', 'sangi', 'kusabi'];   // 柄の長い物は寝かせる
+  const stashGroups = { bench: new THREE.Group(), bay: new THREE.Group() };
+  scene.add(stashGroups.bench, stashGroups.bay);
+  function syncStash(place) {
+    const group = stashGroups[place]; const r = TOOL_SPOT[place];
+    while (group.children.length) group.remove(group.children[0]);
+    stash[place].forEach((id, i) => {
+      const model = models.tools.get(id);
+      if (!model) return;
+      const o = model.clone(true);
+      const col = i % 5; const rowN = Math.floor(i / 5);
+      if (LONG.includes(id)) { o.rotation.x = Math.PI / 2; o.position.set(r.x0 + 0.2 + col * 0.3, r.y + 0.06, r.z0 + 0.1 + rowN * 0.05); }
+      else o.position.set(r.x0 + 0.25 + col * 0.3, r.y + 0.03, r.z0 + 0.3 + rowN * 0.4);
+      group.add(o);
+    });
+  }
   // 縦桟木を、いま扱っている矢板の段まで伸ばして見せる
   function syncBattens() { for (const side of ['left', 'right']) if (battens[side]) view.setBatten(side, Math.min(BOARDS_TOTAL - 1, flow.row)); }
 
@@ -320,7 +337,7 @@ async function boot() {
     if (event === 'store:done' || event === 'stash:done' || event === 'gear:done') { refresh(); return; }
     // 車：装備と腰道具を身に着ける
     if (event === 'near:car') {
-      ui.showStore(GEAR, worn, new Map(), { prefix: 'gear', title: T.GEARS.title, hint: T.GEARS.hint, done: T.GEARS.done, held: T.GEARS.worn });
+      ui.showStore(GEAR, worn, icons, { prefix: 'gear', title: T.GEARS.title, hint: T.GEARS.hint, done: T.GEARS.done, held: T.GEARS.worn });
       return;
     }
     if (event.startsWith('gear:toggle:')) {
@@ -331,11 +348,20 @@ async function boot() {
       ui.updateStore(worn, GEAR);
       return;
     }
-    // 作業場所に道具を置く・そこから持つ
+    // 道具置き場に、持っている道具を全部置く（置いた道具は、その作業場所で使える）
+    if (event === 'stash:put') {
+      const place = placeNow();
+      if (!place) return;
+      for (const id of inventory.list()) { inventory.remove(id); stash[place].push(id); }
+      sound.play('thud'); syncStash(place);
+      refresh();
+      return;
+    }
+    // 道具置き場の道具を持つ（選んで持ち直す）
     if (event === 'stash') {
       const place = placeNow();
       if (!place) return;
-      ui.showStore(stashItems(place), inventory.list(), icons, { prefix: 'stash', title: T.STORE.stashTitle, hint: T.STORE.stashHint, done: T.STORE.stashDone });
+      ui.showStore(stashItems(place), inventory.list(), icons, { prefix: 'stash', title: T.STORE.stashTitle, hint: T.STORE.stashHint, done: T.STORE.stashDone, max: CARRY_MAX });
       return;
     }
     if (event.startsWith('stash:toggle:')) {
@@ -343,7 +369,7 @@ async function boot() {
       if (!place) return;
       if (inventory.has(id)) { inventory.remove(id); stash[place].push(id); }
       else { stash[place].splice(stash[place].indexOf(id), 1); inventory.add(id); }
-      sound.play('click');
+      sound.play('click'); syncStash(place);
       ui.updateStore(inventory.list(), TOOLS);
       return;
     }
@@ -359,7 +385,7 @@ async function boot() {
     if (event === 'near:store') {
       const r = flow.send('store');
       if (!r.ok) { note(r.note); return; }
-      ui.showStore(TOOLS, inventory.list(), icons);
+      ui.showStore(TOOLS, inventory.list(), icons, { max: CARRY_MAX });
       return;
     }
     // 分電盤：資格がないので、自分ではつながない
@@ -535,7 +561,6 @@ async function boot() {
     } else if (live && mode === 'walk') {
       const near = nearest(walker.pos);
       const place = placeNow();
-      const canStash = !!place && (inventory.list().length > 0 || stash[place].length > 0);
       if (mateClose() && !powered) buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
       else if (near && near.id === 'office') buttons.push({ event: 'near:office', label: T.BUTTON.report });
       else if (near && near.id === 'car') buttons.push({ event: 'near:car', label: T.BUTTON.car });
@@ -545,7 +570,8 @@ async function boot() {
         if (s === 's5_carry' && !flow.carrying) buttons.push({ event: 'carry:take', label: T.BUTTON.take, kind: 'signal' });
         else if (s === 's2_prep' || s === 's4_cut') buttons.push({ event: 'near:bench', label: T.BUTTON.bench });
       } else if (near && near.id === 'bay' && !flow.carrying) buttons.push({ event: 'near:bay', label: T.BUTTON.bay });
-      if (canStash && !flow.carrying) buttons.push({ event: 'stash', label: T.BUTTON.stash });
+      if (place && !flow.carrying && inventory.list().length > 0) buttons.push({ event: 'stash:put', label: T.BUTTON.stashPut });
+      if (place && !flow.carrying && stash[place].length > 0) buttons.push({ event: 'stash', label: T.BUTTON.stash });
     } else if (live && mode === 'work') {
       if (viewSide) buttons.push({ event: 'view:front', label: T.BUTTON.front, kind: 'signal' });
       if (s === 's6_insert' && !fit) buttons.push({ event: 'insert:begin', label: T.BUTTON.bringBoard, kind: 'signal' });
@@ -570,7 +596,7 @@ async function boot() {
     }
     ui.setButtons(buttons);
     ui.setPanel(panel);
-    ui.setInventory(live && mode === 'walk' ? inventory.list().map(toolName) : null, heavy());
+    ui.setInventory(live && mode === 'walk' ? inventory.list().map(toolName) : null, CARRY_MAX);
     ui.setHand({ visible: live && mode === 'work', items: WORK_TOOLS.filter((id) => hasTool(id)).map((id) => ({ id, label: T.HAND_LABEL[id] })), current: hand });
   }
 

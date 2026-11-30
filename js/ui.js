@@ -52,7 +52,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
   let toastTimer = 0;
   const liveBubbles = new Set();
   const markNodes = new Map();
-  let storeButtons = null; let storeHeld = null; let storeLabel = STORE.held;
+  let storeButtons = null; let storeHeld = null; let storeLabel = STORE.held; let storeMax = 0;
 
   function button(label, kind, handler) {
     const b = el('button', 'btn btn-' + kind, label);
@@ -69,6 +69,12 @@ export function createUI(root, onAction, { screenPos } = {}) {
     return c;
   }
   function closeOverlay() { overlay.hidden = true; overlay.textContent = ''; paused = false; panel = null; storeButtons = null; }
+  // 持ち物の目盛り（パラメーター）。count 個ぶんを塗る。max 以上で赤
+  function gauge(count, max) {
+    const g = el('span', 'gauge' + (count >= max ? ' is-full' : ''));
+    for (let i = 0; i < max; i++) g.append(el('span', 'gauge-cell' + (i < count ? ' is-on' : '')));
+    return g;
+  }
   function list(className, lines) { const ul = el('ul', className); for (const line of lines) ul.append(el('li', '', line)); return ul; }
 
   const ui = {
@@ -103,12 +109,16 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 歩いているときの持ち物（名前の並び）。null で隠す
-    setInventory(names, heavy = false) {
+    // 歩いているときの持ち物。max：一度に運べる数。目盛りは、いっぱい（max 以上）で赤くなる
+    setInventory(names, max = 5) {
       inventory.hidden = names === null;
       if (names === null) return;
-      inventory.classList.toggle('is-heavy', heavy);
-      const text = names.length ? BAG.count(names.length) + (heavy ? BAG.heavy : '') + '：' + names.join('・') : STORE.none;
-      if (inventory.textContent !== text) inventory.textContent = text;
+      const key = names.join('|') + '>' + max;
+      if (inventory.dataset.key === key) return;
+      inventory.dataset.key = key;
+      inventory.textContent = '';
+      inventory.classList.toggle('is-full', names.length >= max);
+      inventory.append(gauge(names.length, max), el('span', 'inv-text', BAG.count(names.length, max) + (names.length ? '：' + names.join('・') : '')));
     },
 
     // 作業の画面で、手に持つ道具を選ぶ並び。items：[{id, label}]、current：今の道具
@@ -167,7 +177,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
         grid.append(b);
       }
       const head = el('div', 'store-head');
-      head.append(el('div', 'store-title', BAG.title), el('div', 'store-hint', items.length ? BAG.count(items.length) : STORE.none), button(BUTTON.close, 'primary', closeOverlay));
+      head.append(el('div', 'store-title', BAG.title), el('div', 'store-hint', items.length ? BAG.total(items.length) : STORE.none), button(BUTTON.close, 'primary', closeOverlay));
       const c = card(head, grid);
       c.classList.add('card-store');
     },
@@ -223,6 +233,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
       const prefix = opts.prefix || 'store';
       panel = prefix;
       storeLabel = opts.held || STORE.held;
+      storeMax = opts.max || 0;
       const grid = el('div', 'store-grid');
       storeButtons = new Map();
       for (const it of items) {
@@ -245,7 +256,9 @@ export function createUI(root, onAction, { screenPos } = {}) {
       if (!storeButtons) return;
       for (const [id, b] of storeButtons) b.classList.toggle('is-on', held.includes(id));
       const names = held.map((id) => (items.find((t) => t.id === id) || { name: id }).name);
-      storeHeld.textContent = storeLabel + '：' + (names.length ? names.join('・') : STORE.none);
+      storeHeld.textContent = '';
+      if (storeMax) storeHeld.append(gauge(held.length, storeMax), el('span', 'inv-text', BAG.count(held.length, storeMax) + '　'));
+      storeHeld.append(el('span', '', storeLabel + '：' + (names.length ? names.join('・') : STORE.none)));
     },
 
     showResult({ rank, lines }) {

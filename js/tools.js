@@ -44,7 +44,7 @@ export const JOB_TOOLS = {
 };
 
 export const EXTRA_SECONDS = 5;   // 要らない道具1つにつき足す時間
-export const CARRY_MAX = 4;       // 一度に持って歩ける道具の数。これより多いと歩くのが遅くなり、階段では転ぶ
+export const CARRY_MAX = 5;       // 一度に運べる道具の数。これより多いと歩くのが遅くなり、階段では転ぶ
 
 export function classOf(job, id) {
   const j = JOB_TOOLS[job];

@@ -52,7 +52,13 @@ body { font-family: var(--font); color: var(--white); -webkit-user-select: none;
 .stick.is-on { border-color: var(--yellow); }
 .lookpad { position: absolute; right: calc(32px + env(safe-area-inset-right)); bottom: calc(32px + env(safe-area-inset-bottom)); width: 112px; height: 112px; border-radius: 50%; border: 3px solid rgba(255,255,255,0.7); background: rgba(20,37,74,0.3); color: rgba(255,255,255,0.9); font: bold 22px var(--font); display: flex; align-items: center; justify-content: center; }
 .lookpad.is-on { border-color: var(--yellow); }
-.inventory.is-heavy { border-color: var(--red); background: rgba(120, 30, 20, 0.9); }
+.inventory.is-full { border-color: var(--red); }
+.gauge { display: inline-flex; gap: 2px; vertical-align: middle; margin-right: 6px; }
+.gauge-cell { width: 11px; height: 11px; border-radius: 2px; border: 1px solid #fff; background: transparent; }
+.gauge-cell.is-on { background: var(--green); border-color: var(--green); }
+.gauge.is-full .gauge-cell.is-on { background: var(--red); border-color: var(--red); }
+.store-held .gauge-cell { border-color: #555; }
+.store-held .gauge.is-full + .inv-text { color: var(--red); font-weight: bold; }
 .bad-title { font-size: 26px; font-weight: bold; color: var(--red); letter-spacing: 0.1em; }
 .card ul.bad-lines { font-size: 16px; font-weight: bold; line-height: 1.6; margin: 8px 0 12px; }
 .card-bad .btn { display: block; margin: 0 auto; }
