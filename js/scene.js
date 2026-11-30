@@ -1,7 +1,7 @@
 // 3Dの場面。描画とカメラだけを受け持ち、進行の判断はしない。
 
 import * as THREE from '../vendor/three.module.min.js';
-import { surfaceY } from './world.js';
+import { surfaceY, cameraSpot } from './world.js';
 
 export function webglAvailable() {
   if (new URLSearchParams(location.search).has('nowebgl')) return false;
@@ -78,12 +78,8 @@ export function createScene(canvas) {
     // 歩くときの視点：肩ごしに後ろから。pos＝足元、yaw＝視点の向き
     follow(pos, yaw, dt) {
       const fx = Math.sin(yaw); const fz = -Math.cos(yaw);
-      const camY = pos.y + 2.05;
-      let d = 3.3;
-      for (; d > 0.7; d -= 0.3) {            // 土や壁の中に入らない所まで近づける
-        if (surfaceY(pos.x - fx * d, pos.z - fz * d) + 0.35 < camY) break;
-      }
-      want.set(pos.x - fx * d, camY, pos.z - fz * d);
+      const c = cameraSpot(pos, yaw);          // 土・壁・腹起しの中に入らない位置（world.js）
+      want.set(c.x, c.y, c.z);
       look.set(pos.x + fx * 2.2, pos.y + 1.25, pos.z + fz * 2.2);
       if (camera.fov !== 50) { camera.fov = 50; camera.updateProjectionMatrix(); }
       const k = snap ? 1 : 1 - Math.exp(-dt * 9);

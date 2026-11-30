@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
-import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, BARRIERS, CAR_ROUTE, STOP_MARKS, TOOL_SPOT } from './world.js';
+import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, BARRIERS, CAR_ROUTE, STOP_MARKS, TOOL_SPOT, WALE, HOE } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
 import { soilTexture, labelPlane } from './textures.js';
@@ -214,7 +214,7 @@ export function buildSite(props = new Map()) {
   const zs = []; for (let z = PIT.z0 + 0.75; z <= PIT.z1 - 0.4; z += STEP) zs.push(z);
   xs.forEach((x, i) => {
     pile(x, wallN, 'n'); pile(x, wallS, 's');
-    if (i >= 1) { const plate = numberPlate(String(i)); plate.position.set(x, -0.25, wallN + 0.152); plate.userData.keep = true; g.add(plate); }
+    if (i >= 1) { const plate = numberPlate(String(i)); plate.position.set(x, -0.13, wallN + 0.152); plate.userData.keep = true; g.add(plate); }
     if (i > 0) {
       const isBay = Math.abs(xs[i - 1] - BAY.pileA) < 0.01;
       lagging(xs[i - 1], x, wallN, 'n', isBay ? BAY.top : -PIT.depth);
@@ -243,6 +243,93 @@ export function buildSite(props = new Map()) {
     const m = new THREE.Mesh(geo, M.face);
     m.position.set((BAY.pileA + BAY.pileB) / 2, (BAY.top + BAY.bottom) / 2, BAY.wallZ - 0.1);
     g.add(m);
+  }
+
+  // ---- 掘削の中：腹起し・火打ち・アンカー頭部、釜場と排水溝、残土の山、クローラの跡 ----
+  {
+    const lease = new THREE.MeshLambertMaterial({ color: 0x8a4a34 });                         // 山留め材（赤茶のさび止め）
+    const plateMat = new THREE.MeshLambertMaterial({ color: 0x8a4a34, side: THREE.DoubleSide });
+    const dark = new THREE.MeshLambertMaterial({ color: 0x3b3f45 });
+    const WY = WALE.y; const WH = WALE.size;
+    const n = PIT.z0 + WALE.face; const s2 = PIT.z1 - WALE.face; const w = PIT.x0 + WALE.face; const e = PIT.x1 - WALE.face;   // 杭のフランジの面
+    // H形鋼を横に寝かせる（フランジが立ち、ウェブが水平）。along：のびる向き、a〜b：その範囲、fixed：中心の線
+    const hbeam = (along, a, b, fixed, size = WH, y = WY) => {
+      const len = b - a; const mid = (a + b) / 2;
+      for (const off of [-size / 2 + 0.008, size / 2 - 0.008]) {
+        if (along === 'x') box(len, size, 0.016, lease, mid, y, fixed + off, true); else box(0.016, size, len, lease, fixed + off, y, mid, true);
+      }
+      if (along === 'x') box(len, 0.012, size - 0.03, lease, mid, y, fixed, true); else box(size - 0.03, 0.012, len, lease, fixed, y, mid, true);
+    };
+    hbeam('x', w, e, n + WH / 2);                                    // 北
+    hbeam('x', w, e, s2 - WH / 2);                                   // 南
+    hbeam('z', n + WH, s2 - WH, e - WH / 2);                         // 東
+    hbeam('z', n + WH, RAMP.z0 - 0.5, w + WH / 2);                   // 西（のり面の口は開ける）
+    hbeam('z', RAMP.z1 + 0.5, s2 - WH, w + WH / 2);
+    // 腹起しを受けるブラケット（杭ごとに、三角の板）
+    const bracket = (x, z, wall) => {
+      const out = wall === 'n' || wall === 'w' ? 1 : -1;
+      const top = WY - WH / 2; const d = WH * 0.95; const h = 0.32;
+      const along = wall === 'n' || wall === 's';
+      const v = along
+        ? [x, top, z, x, top - h, z, x, top, z + d * out]
+        : [x, top, z, x, top - h, z, x + d * out, top, z];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, plateMat); m.castShadow = true; g.add(m);
+      if (along) box(0.16, 0.012, d, lease, x, top - 0.006, z + d / 2 * out); else box(d, 0.012, 0.16, lease, x + d / 2 * out, top - 0.006, z);
+    };
+    for (const x of xs) { bracket(x, n, 'n'); bracket(x, s2, 's'); }
+    for (const z of zs) { bracket(e, z, 'e'); if (z < RAMP.z0 - 0.5 || z > RAMP.z1 + 0.5) bracket(w, z, 'w'); }
+    // 火打ち（四隅を斜めにつなぐ）
+    const brace = (x0, z0, x1, z1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const m = box(len, 0.2, 0.2, lease, (x0 + x1) / 2, WY, (z0 + z1) / 2, true);
+      m.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+    };
+    const L = 2.0;
+    brace(w + L, n + WH, w + WH, n + L); brace(e - L, n + WH, e - WH, n + L);
+    brace(w + L, s2 - WH, w + WH, s2 - L); brace(e - L, s2 - WH, e - WH, s2 - L);
+    // アンカーの頭（腹起しの内側の面に、3mおきに。台座と、頭の金物）
+    const anchor = (x, z, wall) => {
+      const along = wall === 'n' || wall === 's';
+      const out = wall === 'n' || wall === 'w' ? 1 : -1;
+      const at = (d) => (along ? [x, WY, z + d * out] : [x + d * out, WY, z]);
+      const seat = at(WH + 0.04); const head = at(WH + 0.13); const cap = at(WH + 0.22);
+      if (along) box(0.3, 0.26, 0.08, dark, ...seat, true); else box(0.08, 0.26, 0.3, dark, ...seat, true);
+      for (const [p, r, l, mat] of [[head, 0.075, 0.1, M.shelf], [cap, 0.03, 0.1, M.yellow]]) {
+        const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 12), mat);
+        if (along) c.rotation.x = Math.PI / 2; else c.rotation.z = Math.PI / 2;
+        c.position.set(...p); c.castShadow = true; g.add(c);
+      }
+    };
+    for (let i = 0; i + 1 < xs.length; i += 2) { const x = (xs[i] + xs[i + 1]) / 2; anchor(x, n, 'n'); if (x < STAIR.x0 - 0.5) anchor(x, s2, 's'); }
+    for (let i = 0; i + 1 < zs.length; i += 2) { const z = (zs[i] + zs[i + 1]) / 2; anchor(e, z, 'e'); if (z < RAMP.z0 - 0.6 || z > RAMP.z1 + 0.6) anchor(w, z, 'w'); }
+
+    const floor = -PIT.depth;
+    const decal = (x0, x1, z0, z1, mat, y = 0.004) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), mat); m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, floor + y, (z0 + z1) / 2); g.add(m); return m; };
+    // 排水溝（南と西の壁ぎわの、浅い素掘りの溝）→ 釜場へ
+    const wet = new THREE.MeshLambertMaterial({ color: 0x5e4f3c });
+    const sump = BLOCKS.find((b) => b.id === 'sump');
+    decal(sump.x1, STAIR.x0 - 0.3, PIT.z1 - 0.62, PIT.z1 - 0.42, wet);
+    decal(PIT.x0 + 0.42, PIT.x0 + 0.62, RAMP.z1 + 0.6, sump.z0, wet);
+    // 釜場：水のたまった穴、まわりの土のう、ポンプを入れる管
+    const sx = (sump.x0 + sump.x1) / 2; const sz = (sump.z0 + sump.z1) / 2;
+    decal(sump.x0 + 0.1, sump.x1 - 0.1, sump.z0 + 0.1, sump.z1 - 0.1, new THREE.MeshLambertMaterial({ color: 0x2f3b40 }), 0.006);
+    const bagMat = new THREE.MeshLambertMaterial({ color: 0xcfc6ad });
+    const bag = (x, y, z, ry) => { const b = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), bagMat); b.scale.set(0.46, 0.15, 0.28); b.rotation.y = ry; b.position.set(x, floor + y, z); b.castShadow = true; g.add(b); };
+    for (let k = 0; k < 3; k++) { bag(sump.x0 + 0.15 + k * 0.32, 0.07, sump.z0 + 0.02, 0); bag(sump.x1 - 0.02, 0.07, sump.z0 + 0.2 + k * 0.3, Math.PI / 2); }
+    for (let k = 0; k < 2; k++) { bag(sump.x0 + 0.31 + k * 0.32, 0.2, sump.z0 + 0.03, 0); bag(sump.x1 - 0.03, 0.2, sump.z0 + 0.35 + k * 0.3, Math.PI / 2); }
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.45, 14, 1, true), new THREE.MeshLambertMaterial({ color: 0x24272b, side: THREE.DoubleSide }));
+    pipe.position.set(sx, floor + 0.22, sz); pipe.castShadow = true; g.add(pipe);
+    // 残土の山（重機が掘った土）
+    const heap = BLOCKS.find((b) => b.id === 'heap');
+    const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), M.face);
+    mound.scale.set((heap.x1 - heap.x0) / 2 + 0.15, 0.85, (heap.z1 - heap.z0) / 2 + 0.15);
+    mound.position.set((heap.x0 + heap.x1) / 2, floor, (heap.z0 + heap.z1) / 2); mound.castShadow = true; g.add(mound);
+    // 重機のクローラの跡（のり面の口 → 重機）
+    const track = new THREE.MeshLambertMaterial({ color: 0x6b5a46, transparent: true, opacity: 0.6 });
+    for (const dz of [-0.62, 0.62]) decal(PIT.x0 + 0.1, HOE.x - 1.0, (RAMP.z0 + RAMP.z1) / 2 + dz - 0.19, (RAMP.z0 + RAMP.z1) / 2 + dz + 0.19, track);
   }
 
   // ---- 詰所 ----
