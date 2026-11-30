@@ -42,6 +42,22 @@ export function createCutView(toolModels = new Map()) {
   }
   const keep = plank(); const off = plank();
   const line = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.004, BOARD_H + 0.004), dark); root.add(line);
+  // スケール（板の端から線まで伸びる黄色い帯）
+  const tape = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.03), new THREE.MeshBasicMaterial({ color: 0xf6c21c })); root.add(tape);
+  const tapeCase = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.06), lambert(0xf6c21c)); root.add(tapeCase);
+  // 切り落とす側の斜線（板の上に重ねる。切り落としたら、板と一緒に落ちる）
+  const hatchMap = (() => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    const g = c.getContext('2d');
+    g.strokeStyle = '#1a1a1a'; g.lineWidth = 13; g.lineCap = 'square';
+    for (const dx of [-64, 0, 64]) { g.beginPath(); g.moveTo(dx, 64); g.lineTo(dx + 64, 0); g.stroke(); }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping;
+    return t;
+  })();
+  const hatch = new THREE.Mesh(new THREE.PlaneGeometry(1, BOARD_H), new THREE.MeshBasicMaterial({ map: hatchMap, transparent: true, depthWrite: false }));
+  hatch.rotation.x = -Math.PI / 2; hatch.position.y = 0.032;
+  off.add(hatch);
 
   // 丸のこ
   const sawHolder = new THREE.Group(); root.add(sawHolder);
@@ -100,6 +116,15 @@ export function createCutView(toolModels = new Map()) {
         off.position.set(cutX + lenOff / 2 + fall * 0.05, y - fall * (y - 0.04), ZC + fall * 0.12);
         off.rotation.z = -fall * 0.25;
         line.position.set(cutX, y + 0.031, ZC);
+        hatchMap.repeat.set(Math.max(1, Math.round(lenOff / 0.17)), 1);
+      }
+      hatch.visible = cut.mark !== null && cut.hatched;
+      // スケールは、線を引いている間（斜線を入れるまで）だけ出す
+      tape.visible = cut.phase === 'setup' && cut.mark !== null && !cut.hatched;
+      tapeCase.visible = tape.visible;
+      if (tape.visible) {
+        tape.scale.x = cut.mark; tape.position.set(X0 + cut.pos + cut.mark / 2, y + 0.033, ZC + BOARD_H * 0.22);
+        tapeCase.position.set(cutX + 0.035, y + 0.055, ZC + BOARD_H * 0.22);
       }
       // 丸のこ：墨があれば、その線の手前から奥へ進む。無ければ作業台の上に置いてある
       const p = cut.phase === 'setup' ? 0 : cut.phase === 'cutting' ? cut.progress : 1;

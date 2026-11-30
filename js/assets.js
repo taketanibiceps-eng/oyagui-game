@@ -25,10 +25,10 @@ export async function loadModels() {
 }
 
 // 作業員。向きの決まり：+z が前。脚と腕は、付け根で前後に振れる
-// colors：{ vest, wear, helmet }（指定した物だけ色を変える）
+// colors：{ vest, wear, helmet, skin }（指定した物だけ色を変える）
 export function personFromModel(template, colors = {}) {
   const root = template.clone(true);
-  const want = { Vest: colors.vest, Wear: colors.wear, Helmet: colors.helmet };
+  const want = { Vest: colors.vest, Wear: colors.wear, Helmet: colors.helmet, Skin: colors.skin };
   const made = new Map();
   root.traverse((o) => {
     if (!o.isMesh) return;

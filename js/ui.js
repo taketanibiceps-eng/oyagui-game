@@ -13,6 +13,9 @@ function el(tag, className, text) {
 
 const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの間
 
+// 退場の画面に出す、元請けの顔（鬼の形相）
+const ANGRY_FACE = '<svg viewBox="0 0 120 104" width="92" height="80" aria-hidden="true">' + '<circle cx="60" cy="62" r="38" fill="#d8281e" stroke="#1a1a1a" stroke-width="3"/>' + '<path d="M20 52 A40 40 0 0 1 100 52 L108 57 L12 57 Z" fill="#ffffff" stroke="#1a1a1a" stroke-width="3" stroke-linejoin="round"/>' + '<path d="M30 62 L54 73 M90 62 L66 73" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round"/>' + '<circle cx="46" cy="76" r="5" fill="#ffffff"/><circle cx="74" cy="76" r="5" fill="#ffffff"/>' + '<circle cx="47" cy="76" r="2.2" fill="#1a1a1a"/><circle cx="73" cy="76" r="2.2" fill="#1a1a1a"/>' + '<path d="M42 92 Q60 82 78 92 L75 98 Q60 91 45 98 Z" fill="#ffffff" stroke="#1a1a1a" stroke-width="2.5" stroke-linejoin="round"/>' + '<path d="M52 90 V95 M60 88.5 V93.5 M68 90 V95" stroke="#1a1a1a" stroke-width="1.6"/>' + '<path d="M104 22 l8 -6 M108 30 l10 0 M100 14 l2 -9" stroke="#d8281e" stroke-width="4" stroke-linecap="round"/>' + '<path d="M16 22 l-8 -6 M12 30 l-10 0 M20 14 l-2 -9" stroke="#d8281e" stroke-width="4" stroke-linecap="round"/>' + '</svg>';
+
 export function createUI(root, onAction, { screenPos } = {}) {
   root.textContent = '';
   const band = el('div', 'band');
@@ -271,9 +274,11 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 悪い結末（労災事故・現場退場）
-    showBad({ title, lines }) {
+    showBad({ title, lines, face }) {
       paused = true;
-      const c = card(el('div', 'bad-title', title), list('bad-lines', lines), button(BUTTON.retry, 'primary', () => onAction('retry')));
+      const parts = [el('div', 'bad-title', title), list('bad-lines', lines), button(BUTTON.retry, 'primary', () => onAction('retry'))];
+      if (face) { const f = el('div', 'bad-face'); f.innerHTML = ANGRY_FACE; parts.unshift(f); }
+      const c = card(...parts);
       c.classList.add('card-stop', 'card-bad');
     },
 

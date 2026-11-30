@@ -6,8 +6,8 @@ export const KAKARI_MIN = 0.025;   // これ未満はやり直し
 export const POCKET = 0.145;       // 溝の深さ（フランジの端からウェブまで）
 export const BOARD_H = 0.25;       // 矢板1枚の高さ
 export const LIFT_REST = 0.02;     // 手で押し上げても残る、上の矢板との隙間（左右の平均）
-export const LEVEL_OK = 0.0015;    // 左右の差がこれ以下なら「水平」
-export const LEVEL_FAIL = 0.003;   // 上の矢板がこれより傾いていると、最後の矢板が入らない
+const SEAT_GAP = 0.0005;           // 上の矢板との隙間がこれ以下なら「密着した」
+const TILT_BAD = 0.006;            // 出来の点で、傾きをいちばん悪いとみなす左右の差
 const LEAN = 0.004;                // 押し上げたとき、片方がこれだけ余計に下がっている
 const GAP_START = 0.06;
 const LIFT_RATE = 0.05;            // 手で押し上げる速さ（m/秒）
@@ -95,10 +95,10 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
       return true;
     },
     gaps: () => ({ left: gapL, right: gapR }),
-    // 水平器を当てたときの読み：'level'｜'left'（左が下がっている）｜'right'
-    level() { const d = gapL - gapR; return Math.abs(d) <= LEVEL_OK ? 'level' : d > 0 ? 'left' : 'right'; },
-    // 叩き終わり（これでよし）。裏込めへ進む
-    seat() { if (fit.phase !== 'lift') return false; fit.phase = 'back'; return true; },
+    // 左右とも、上の矢板に密着したか
+    tight: () => Math.max(gapL, gapR) <= SEAT_GAP,
+    // 叩き終わり（これでよし）。隙間が残っているうちは進めない。裏込めへ進む
+    seat() { if (fit.phase !== 'lift' || !fit.tight()) return false; fit.phase = 'back'; return true; },
     // 裏へ土を入れる（スコップ）。入れただけでは締まらない
     fill(dt) {
       if (fit.phase !== 'back') return { ok: false };
@@ -148,6 +148,6 @@ export function boardQuality({ gapAbove, tilt = 0, kakariL, kakariR, voidLeft, w
   const k = Math.min(kakariL, kakariR);
   const kakariPart = k >= KAKARI_OK ? 0 : Math.min(1, (KAKARI_OK - Math.max(0, k)) / (KAKARI_OK - KAKARI_MIN) * 0.8 + (k < KAKARI_MIN ? 0.2 : 0));
   const wedgePart = (2 - wedges) / 2;
-  const tiltPart = Math.min(1, Math.abs(tilt) / (LEVEL_FAIL * 2));
+  const tiltPart = Math.min(1, Math.abs(tilt) / TILT_BAD);
   return 0.2 * gapPart + 0.15 * tiltPart + 0.3 * kakariPart + 0.22 * Math.min(1, voidLeft) + 0.13 * wedgePart;
 }

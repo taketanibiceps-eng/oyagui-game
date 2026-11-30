@@ -1,4 +1,5 @@
 // 矢板を丸のこで切る作業。画面は持たない。決まりはアニメ教材の原稿（丸のこの使い方）から。
+// 手順（竹谷さんの指示）：スケールで端から測って線を引く → 切り落とす側に斜線 → 板を動かす → クランプで止める → 立ち姿を決める → 切り始める
 // 位置は、作業台の左端を0とした左右の位置（m）。
 
 export const STOCK = 1.8;          // 切る前の矢板の長さ
@@ -14,8 +15,9 @@ export function createCut() {
   let strain = 0; let spin = 0;
   const c = {
     phase: 'setup',        // setup（準備）→ cutting（切っている）→ spin（刃が止まるのを待つ）→ done
-    pos: 0,                // 板の左端の位置
-    mark: null,            // 墨の位置（板の左端からの長さ）
+    pos: -0.3,             // 板の左端の位置。はじめは、切る所が作業台の上にのっている
+    mark: null,            // 線の位置（板の左端からの長さ）
+    hatched: false,        // 切り落とす側に斜線を入れたか
     clamped: false,
     plugged: true,         // 前に使った人が、プラグを差したままにしている
     depth: 'deep',         // 刃の出：'shallow'｜'ok'（材の厚さ＋数ミリ）｜'deep'
@@ -25,8 +27,29 @@ export function createCut() {
     progress: 0,
     get stopped() { return c.phase === 'spin' && spin <= 0; },
     cutLine: () => c.pos + (c.mark === null ? 0 : c.mark),
-    slide(dx) { if (c.phase === 'setup' && !c.clamped) c.pos = Math.min(0.3, Math.max(-(STOCK - 0.4), c.pos + dx)); },
-    setMark(m) { if (c.phase === 'setup') c.mark = Math.min(STOCK - 0.05, Math.max(0.5, Math.round(m * 100) / 100)); },
+    // 今やる手順：mark（測って線を引く）→ hatch（斜線）→ move（板を動かす）→ clamp → stance（立ち姿）→ start
+    get step() {
+      if (c.mark === null) return 'mark';
+      if (!c.hatched) return 'hatch';
+      if (!c.clamped) return c.cutLine() < BENCH + OVERHANG ? 'move' : 'clamp';
+      return c.stance === null ? 'stance' : 'start';
+    },
+    // 板を動かす（斜線を入れてから。クランプで止めたら動かない）
+    slide(dx) { if (c.phase === 'setup' && c.hatched && !c.clamped) c.pos = Math.min(0.3, Math.max(-(STOCK - 0.4), c.pos + dx)); },
+    // スケールで端から測って、線を引く。引き直すと、斜線は消える。クランプで止めたあとは引き直せない
+    setMark(m) {
+      if (c.phase !== 'setup' || c.clamped) return;
+      c.mark = Math.min(STOCK - 0.05, Math.max(0.5, Math.round(m * 100) / 100));
+      c.hatched = false;
+    },
+    // 切り落とす側に斜線を入れる。u：押した所（板の左端からの長さ）
+    hatch(u) {
+      if (c.phase !== 'setup') return { ok: false };
+      if (c.mark === null) return { ok: false, note: 'needMark' };
+      if (u <= c.mark) return { ok: false, note: 'hatchKeep' };
+      c.hatched = true;
+      return { ok: true };
+    },
     clamp() { if (c.phase === 'setup') c.clamped = !c.clamped; },
     plug() { if (c.phase === 'setup') c.plugged = !c.plugged; },
     setDepth(v) {
@@ -38,10 +61,13 @@ export function createCut() {
     checkCover() { if (c.phase === 'setup') c.coverChecked = true; },
     wear() { if (c.phase === 'setup') c.goggles = true; },
     stand(where) { if (c.phase === 'setup') c.stance = where; },
+    // 斜線を消す（線を引き直すとき）
+    unhatch() { if (c.phase === 'setup' && !c.clamped) c.hatched = false; },
     // 切り始める。足りない準備は note、守っていない決まりは mistake で、1つずつ返す
     begin({ powered }) {
       if (c.phase !== 'setup') return { ok: false };
       if (c.mark === null) return { ok: false, note: 'needMark' };
+      if (!c.hatched) return { ok: false, note: 'needHatch' };
       if (!powered) return { ok: false, note: 'noPower' };
       if (!c.plugged) return { ok: false, note: 'plugOut' };
       if (c.stance === null) return { ok: false, note: 'needStance' };

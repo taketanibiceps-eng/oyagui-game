@@ -2,12 +2,12 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import * as T from './text.js';
-import { createFlow, BOARDS_TOTAL } from './flow.js';
+import { createFlow, BOARDS_TOTAL, UNSAFE, UNSAFE_LIMIT } from './flow.js';
 import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, TOOL_SPOT, groundY, surfaceY, zoneOf, inSwing, nearest } from './world.js';
 import { createWalker } from './walk.js';
 import { TOOLS, GEAR, CARRY_MAX, createInventory, judge, judgeGear, toolName } from './tools.js';
 import { BAY, createSoil, rectOf, pileId } from './soil.js';
-import { gapFor, fits, createBoardFit, boardQuality, KAKARI_OK, KAKARI_MIN, BOARD_H, LEVEL_FAIL } from './board.js';
+import { gapFor, fits, createBoardFit, boardQuality, KAKARI_OK, KAKARI_MIN, BOARD_H } from './board.js';
 import { createCut } from './cut.js';
 import { finish1, score, formatTime, MISTAKE_SECONDS, EXTRA_SECONDS } from './score.js';
 import { createScene, webglAvailable } from './scene.js';
@@ -23,7 +23,7 @@ import { createSound } from './sound.js';
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
 
-const WORK_TOOLS = ['kensaki', 'kaku', 'tsuruhashi', 'dobera', 'scale', 'suiheiki', 'kakeya', 'hammer', 'kusabi', 'tsukibo', 'sangi', 'kanazuchi'];
+const WORK_TOOLS = ['kensaki', 'kaku', 'tsuruhashi', 'dobera', 'scale', 'kakeya', 'hammer', 'kusabi', 'tsukibo', 'sangi', 'kanazuchi'];
 const SHOVELS = ['kensaki', 'kaku', 'tsuruhashi'];   // 画面を押した回数だけ掘る道具
 // 朝の円陣（ツールボックスミーティング）の立ち位置。自分は南側で、現場指示者と向かい合う
 const START = { x: -10.5, z: -4.7, yaw: 0 };
@@ -45,6 +45,7 @@ const HAND_HIT = 0.09;                           // 手のそばとみなす幅�
 const MEASURE_HOLD = 0.45;                       // スケールを当てて数字が出るまでの秒数
 const FILL_STROKE = 0.6;                         // 裏込め：スコップ1回ぶん
 const DEPTHS = ['deep', 'ok', 'shallow'];
+const BOSS_RUN = 7;                             // 元請けが走ってくる距離（m）
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const mm = (m) => Math.round(m * 1000);
@@ -60,6 +61,7 @@ async function boot() {
   }
   const params = new URLSearchParams(location.search);
   const seed = Number(params.get('seed')) || (1 + Math.floor(Math.random() * 9));
+  const unsafeLimit = params.has('debug') && params.has('nolimit') ? Infinity : UNSAFE_LIMIT;   // 確認用：退場にしない
   const fast = params.has('fast');                // 確認用：円陣の会話を速く進める
   const soil = createSoil(seed);
   const gap = gapFor(seed);
@@ -123,7 +125,10 @@ async function boot() {
   foreman.place(CIRCLE.foreman.x, 0, CIRCLE.foreman.z, CIRCLE.foreman.facing);
   crew[0].place(CIRCLE.crew1.x, 0, CIRCLE.crew1.z, CIRCLE.crew1.facing);
   crew[1].place(CIRCLE.crew2.x, 0, CIRCLE.crew2.z, CIRCLE.crew2.facing);
-  scene.add(player.root, foreman.root, partner.root, crew[0].root, crew[1].root, hoe.root);
+  // 元請け（不安全行動が3回になると、赤い顔で走ってくる）
+  const boss = person({ vest: 0x2456a6, wear: 0x2456a6, helmet: 0xffffff, skin: 0xd02a1e }, { vest: 0x2456a6, wear: 0x2456a6, helmet: 0xffffff });
+  boss.root.visible = false; boss.root.scale.setScalar(1.06);
+  scene.add(player.root, foreman.root, partner.root, crew[0].root, crew[1].root, hoe.root, boss.root);
   const view = createWorkView(soil, models.tools);
   const cutView = createCutView(models.tools);
   scene.add(view.root, cutView.root);
@@ -152,7 +157,8 @@ async function boot() {
   let measuredMm = 0; let measureHold = 0; let measureShow = 0; let tapeY = null;
   let hands = null;                // 矢板を持っている相番者の手の位置（叩く場面）
   let handsClear = false;          // 「手を逃がして」と声をかけたか
-  let levelShow = 0; let levelText = '';   // 水平器を当てたときの読み
+  let bossAt = null;               // 元請けが走ってくる途中の位置
+  let lastCutStep = '';            // 切る手順の、いま出している段
   let viewSide = null;             // 溝をのぞく視点（'A'｜'B'）。null＝正面
   let scraping = false;
   let stepCount = 0;
@@ -165,18 +171,54 @@ async function boot() {
       return scene.screenOf(walker.pos.x, groundY(walker.pos.x, walker.pos.z) + 2.05, walker.pos.z);
     }
     if (who === 'foreman') return scene.screenOf(foreman.root.position.x, 2.05, foreman.root.position.z);
+    if (who === 'boss') return scene.screenOf(boss.root.position.x, boss.root.position.y + 2.2, boss.root.position.z);
     const p = scene.screenOf(mate.x, surfaceY(mate.x, mate.z) + 2.05, mate.z);
     if (p.behind || p.x < rect.left || p.x > rect.right) return { x: rect.right - 120, y: rect.top + rect.height * 0.5 };
     return p;
   }
 
   async function mistake(name) {
+    const unsafe = UNSAFE.includes(name);
+    if (unsafe && flow.unsafe >= unsafeLimit) return eject();
     busy = true;
     input.reset();
     sound.play('mistake');
-    await ui.stop(T.MISTAKE[name], T.penaltyLine(MISTAKE_SECONDS));
+    await ui.stop(T.MISTAKE[name], T.penaltyLine(MISTAKE_SECONDS) + (unsafe ? '　' + T.unsafeLine(flow.unsafe, UNSAFE_LIMIT) : ''));
     busy = false;
     refresh();
+  }
+  // 不安全行動が3回：元請けが鬼の形相で飛んできて、退場を言い渡す
+  async function eject() {
+    if (bossAt) return;
+    busy = true;
+    input.reset();
+    if (mode !== 'walk') exitWork();
+    // 走ってくる向き：自分と同じ高さの地面が続いている向きを選び、そちらを向く（掘削の底では、壁の向こうから来ないように）
+    const px = walker.pos.x; const pz = walker.pos.z; const py0 = surfaceY(px, pz);
+    // yaw の向きを見たときの、元請けの出る所（斜め前の遠く）と止まる所（斜め前の近く）
+    const route = (yaw) => {
+      const fx = Math.sin(yaw); const fz = -Math.cos(yaw);                   // 画面の奥の向き。右は (-fz, fx)
+      return { sx: px + fx * BOSS_RUN - fz * 2.6, sz: pz + fz * BOSS_RUN + fx * 2.6, tx: px + fx * 1.7 - fz * 0.9, tz: pz + fz * 1.7 + fx * 0.9 };
+    };
+    const clear = (yaw) => {
+      const r = route(yaw);
+      for (let i = 0; i <= 10; i++) {
+        const x = r.sx + (r.tx - r.sx) * i / 10; const z = r.sz + (r.tz - r.sz) * i / 10;
+        if (Math.abs(surfaceY(x, z) - py0) > 0.3) return false;
+        if (BLOCKS.some((b) => x > b.x0 - 0.3 && x < b.x1 + 0.3 && z > b.z0 - 0.3 && z < b.z1 + 0.3)) return false;
+      }
+      return true;
+    };
+    const yaw = [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 4, -Math.PI / 4, Math.PI * 0.75, -Math.PI * 0.75].map((t) => walker.yaw + t).find(clear);
+    if (yaw !== undefined) { walker.set(px, pz, yaw); scene.cut(); }
+    const r = route(walker.yaw);
+    bossAt = { x: r.sx, z: r.sz, tx: r.tx, tz: r.tz, y: surfaceY(r.sx, r.sz), walked: 0, facing: 0, done: null };
+    boss.root.visible = true; boss.setPose('raise');
+    sound.play('mistake'); sound.play('whistle');
+    await new Promise((res) => { bossAt.done = res; setTimeout(() => ui.bubble('boss', T.SPEECH.boss, fast ? 400 : 1600), fast ? 0 : 250); });
+    await wait(fast ? 60 : 700);
+    busy = false;
+    badEnd('ejected');
   }
   // 手順の間違い：数えて、止めて理由を見せる
   const wrong = (name) => { flow.send('mistake:' + name); return mistake(name); };
@@ -460,14 +502,6 @@ async function boot() {
 
     // ---- 矢板をはめる ----
     if (event === 'insert:begin') {
-      // 最後の1枚：上の矢板が傾いていると入らない。全部入れ直し
-      if (flow.row === BOARDS_TOTAL - 1 && done.some((d) => Math.abs(d.result.tilt) > LEVEL_FAIL)) {
-        flow.send('unlevel');
-        done.length = 0; view.clearBoards(); fit = null; hands = null;
-        battens.left = false; battens.right = false; lap.left = false; lap.right = false;
-        await mistake('notLevel');
-        return;
-      }
       const r = flow.send('insert:start');
       if (!r.ok) { if (r.note) note(r.note); return; }
       fit = createBoardFit({ gap, length: boardLength, bump: soil.rowBump(flow.row), lean: (seed + flow.row) % 2 ? 1 : -1 });
@@ -496,7 +530,8 @@ async function boot() {
     }
     // 叩き終わり（これでよし）
     if (event === 'seat') {
-      if (!fit || !fit.seat()) return;
+      if (!fit) return;
+      if (!fit.seat()) { if (fit.phase === 'lift') note('gapLeft'); return; }   // まだ隙間がある
       flow.send('hammer:done'); hands = null; sound.play('click');
       mate.tx = PARTNER_SIDE.x; mate.tz = PARTNER_SIDE.z; partner.setPose(null);
       refresh();
@@ -546,12 +581,18 @@ async function boot() {
     return null;
   }
   let lastPhase = '';
+  // 矢板を切る途中の、今やる手順
+  function cutLabel() {
+    if (cut.phase === 'setup') return T.CUT_STEP[cut.step];
+    if (cut.phase === 'cutting') return T.CUT_STEP.cutting;
+    return cut.phase === 'spin' && !cut.stopped ? T.CUT_STEP.spin : null;
+  }
 
   // 右上のボタンと、帯・持ち物・道具の並びを、今の場面に合わせる
   function refresh() {
     const s = flow.state;
     const live = s !== 'intro' && s !== 'result';
-    ui.setStep(mode === 'work' ? (phaseLabel() || T.STEP_LABEL_WORK[s] || T.STEP_LABEL[s]) : T.STEP_LABEL[s]);
+    ui.setStep(mode === 'work' ? (phaseLabel() || T.STEP_LABEL_WORK[s] || T.STEP_LABEL[s]) : mode === 'cut' ? (cutLabel() || T.STEP_LABEL[s]) : T.STEP_LABEL[s]);
     ui.setTools(live, live && s !== 's1_brief');
     ui.setChip(live && ['s6_insert', 's7_hammer', 's8_back', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
     const buttons = [];
@@ -671,14 +712,11 @@ async function boot() {
           if (bad) wrong(bad);
           else { fit.hit(t); sound.play('thud'); }
         }
-      } else if (hand === 'suiheiki' && tapped) {
-        // 水平器を当てる：傾きが分かる
-        if (onBoard(tapped, y, 0.22)) { levelText = T.LEVEL[fit.level()]; levelShow = 3.5; sound.play('click'); }
-      } else if (!striker && hand !== 'suiheiki' && w.down) {
+      } else if (!striker && w.down) {
         const p = scene.wallPoint(w.x, w.y, WALL);
         if (onBoard(p, y, 0.22)) { fit.lift(dt); strokeUsed = true; }
-      } else if (!striker && w.tapped && fit.result().gapAbove <= 0.0241) { if (!lack('hit')) lack('level'); }
-      if ((striker || hand === 'suiheiki') && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
+      } else if (!striker && w.tapped && fit.result().gapAbove <= 0.0241) lack('hit');
+      if (striker && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
     } else if (fit && s === 's8_back') {
       const y = boardY(row);
       const side = (p) => (p.x < MID ? 'left' : 'right');
@@ -760,20 +798,28 @@ async function boot() {
     const rect = canvas.getBoundingClientRect();
     const at = (x, y) => scene.floorPoint(x, y, cutView.boardY);
     if (cut.phase === 'setup') {
+      // 斜線を入れるまでは、板の上をなぞると「スケールで端から測って線を引く」。入れたあとは「板を動かす」
+      const u = (p) => cutView.toU(p.x) - cut.pos;          // 板の左端からの長さ
       if (w.pressed) {
         const p = at(w.pressed.x, w.pressed.y);
         cutDrag = null;
-        if (p && cutView.onBoard(cut, p.x, p.z)) cutDrag = cut.mark !== null && Math.abs(cutView.toU(p.x) - cut.cutLine()) < 0.14 ? 'mark' : 'board';
+        if (p && cutView.onBoard(cut, p.x, p.z)) cutDrag = cut.hatched ? 'board' : 'mark';
       }
       if (w.down && cutDrag && (w.dx || w.dy)) {
         const a = at(w.x - w.dx, w.y); const b = at(w.x, w.y);
         if (a && b) {
-          if (cutDrag === 'mark') { if (!lack('measure')) cut.setMark(cutView.toU(b.x) - cut.pos); } else cut.slide(b.x - a.x);
+          if (cutDrag === 'board') cut.slide(b.x - a.x);
+          else if (cut.clamped) note('markLocked');
+          else if (!lack('measure')) cut.setMark(u(b));
         }
       }
       if (w.tapped) {
         const p = at(w.tapped.x, w.tapped.y);
-        if (p && cutView.onBoard(cut, p.x, p.z) && !lack('measure')) { cut.setMark(cutView.toU(p.x) - cut.pos); sound.play('click'); }
+        if (p && cutView.onBoard(cut, p.x, p.z)) {
+          if (cut.mark === null) { if (!lack('measure')) { cut.setMark(u(p)); sound.play('click'); } }
+          else if (cut.hatched && u(p) > cut.mark && !cut.clamped) { cut.unhatch(); sound.play('click'); }   // もう一度押すと、斜線を消す
+          else { const r = cut.hatch(u(p)); if (r.note) note(r.note); else if (r.ok) sound.play('click'); }
+        }
       }
       if (!w.down) cutDrag = null;
     } else if (cut.phase === 'cutting') {
@@ -785,7 +831,8 @@ async function boot() {
     }
     const before = cut.stopped;
     cut.tick(dt);
-    if (!before && cut.stopped) refresh();
+    const stepNow = cut.phase + ':' + cut.step;
+    if ((!before && cut.stopped) || stepNow !== lastCutStep) { lastCutStep = stepNow; refresh(); }
   }
 
   // 作業の画面で出す札（数字、矢印、確認の印）
@@ -810,8 +857,7 @@ async function boot() {
       at('kr', TIP_B - 0.12, y, T.KAKARI.right(Math.max(0, mmDown(k.right))), kind(k.right));
     }
     if (fit && flow.state === 's7_hammer') {
-      if (levelShow > 0) at('level', MID, boardY(flow.row) - 0.2, levelText, levelText === T.LEVEL.level ? 'good' : 'bad');
-      else if (Math.max(fit.gaps().left, fit.gaps().right) > 0.031) at('arrow', MID, boardY(flow.row) - 0.26, T.ARROW.lift, 'hint');
+      if (Math.max(fit.gaps().left, fit.gaps().right) > 0.031) at('arrow', MID, boardY(flow.row) - 0.26, T.ARROW.lift, 'hint');
     }
     if (fit && flow.state === 's8_back') {
       const b = fit.back(); const full = fit.result().voidLeft <= 0;
@@ -858,7 +904,7 @@ async function boot() {
       models: { worker: !!models.worker, hoe: !!models.hoe, tools: models.tools.size },
       get fit() { return fit; }, get cut() { return cut; }, get powered() { return powered; }, get mode() { return mode; }, get hand() { return hand; }, get elapsed() { return elapsed; },
       get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, get tbmAsk() { return tbmAsk; },
-      get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get levelText() { return levelShow > 0 ? levelText : ''; },
+      get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get boss() { return bossAt ? { x: bossAt.x, z: bossAt.z, visible: boss.root.visible } : null; },
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
       fingerY: (y) => aimToFinger(y, canvas.getBoundingClientRect()),
@@ -913,7 +959,6 @@ async function boot() {
         handleWork(input.readWork(), dt);
         if (flow.boardsDone < BOARDS_TOTAL) underFace += dt;
         measureShow = Math.max(0, measureShow - dt);
-        levelShow = Math.max(0, levelShow - dt);
         const ph = phaseLabel() || '';
         if (ph !== lastPhase) { lastPhase = ph; refresh(); }
       } else if (mode === 'cut' && !busy && live) {
@@ -939,6 +984,16 @@ async function boot() {
       } else if (mate.task === 'back' && dist <= 0.05) { mate.task = null; mate.facing = Math.PI; refresh(); }
       partner.place(mate.x, surfaceY(mate.x, mate.z), mate.z, mate.follow ? walker.facing : mate.facing);
       partner.walk(mate.walked * 4.2, dist > 0.05 ? 1 : 0);
+      if (bossAt) {
+        // 元請け：まっすぐ走ってくる
+        const bx = bossAt.tx - bossAt.x; const bz = bossAt.tz - bossAt.z; const bd = Math.hypot(bx, bz);
+        const st = Math.min(bd, (fast ? 40 : 7.5) * dt);
+        if (bd > 0.03) { bossAt.x += bx / bd * st; bossAt.z += bz / bd * st; bossAt.walked += st; bossAt.facing = Math.atan2(bx, -bz); }
+        else if (bossAt.done) { const res = bossAt.done; bossAt.done = null; boss.setPose(null); res(); }
+        bossAt.y += (surfaceY(bossAt.x, bossAt.z) - bossAt.y) * Math.min(1, dt * 12);
+        boss.place(bossAt.x, bossAt.y, bossAt.z, bossAt.facing);
+        boss.walk(bossAt.walked * 3.2, bd > 0.03 ? 1 : 0);
+      }
       if (carried.visible) {
         // 矢板は、自分の体の前に横向きに持つ
         const fx = Math.sin(walker.facing); const fz = -Math.cos(walker.facing);

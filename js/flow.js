@@ -19,9 +19,12 @@ export const STATES = [
 
 export const BOARDS_TOTAL = 3;
 
-export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'notLevel', 'noWedge', 'looseOld', 'noBatten', 'noCheck'];
-// 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場
-export const BAD_ENDS = ['fall', 'expelled'];
+export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'noWedge', 'looseOld', 'noBatten', 'noCheck'];
+// 不安全行動（けがにつながる行い）。3回目で、元請けが飛んできて退場になる。手順や出来の間違いは数えない
+export const UNSAFE = ['noGear', 'swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand'];
+export const UNSAFE_LIMIT = 3;
+// 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場／ejected＝不安全行動3回で退場
+export const BAD_ENDS = ['fall', 'expelled', 'ejected'];
 
 // その操作に要る道具（どれか1つあればよい）
 const NEEDS = {
@@ -31,7 +34,6 @@ const NEEDS = {
   hit: ['kakeya'],
   wedge: ['kusabi'],
   fill: ['kensaki', 'kaku'],
-  level: ['suiheiki'],
   tamp: ['tsukibo'],
   batten: ['sangi'],
   nail: ['kanazuchi'],
@@ -58,6 +60,7 @@ export function createFlow(ctx) {
     mistakes: 0,
     mistakeLog: [],
     get row() { return flow.boardsDone; },
+    get unsafe() { return flow.mistakeLog.filter((m) => UNSAFE.includes(m)).length; },   // 不安全行動の回数
     lacks(action) {
       const list = NEEDS[action];
       return list.some((id) => ctx.has(id)) ? null : list[0];
@@ -109,11 +112,6 @@ export function createFlow(ctx) {
         if (ctx.faceBlocked(flow.row)) return { ok: false, note: 'faceBlocked' };      // その段をまだ掘っていない
         return ctx.grooveBlocked(flow.row) ? { ok: false, note: 'grooveBlocked' } : { ok: true };
       }
-      if (event === 'unlevel') {             // 上の矢板が傾いていて、最後の矢板が入らない：全部入れ直し
-        if (s !== 's6_insert') return no();
-        flow.boardsDone = 0;
-        return mistake('notLevel');
-      }
       if (event === 'insert:done') return s === 's6_insert' ? to('s7_hammer') : no();
       if (event === 'hammer:done') return s === 's7_hammer' ? to('s8_back') : no();
       if (event === 'next') {
@@ -129,6 +127,7 @@ export function createFlow(ctx) {
   };
   const no = () => ({ ok: false });
   const to = (state) => { flow.state = state; return { ok: true }; };
-  const mistake = (name) => { flow.mistakes += 1; flow.mistakeLog.push(name); return { ok: false, mistake: name }; };
+  // eject：これが3回目の不安全行動（退場）
+  const mistake = (name) => { flow.mistakes += 1; flow.mistakeLog.push(name); return { ok: false, mistake: name, eject: UNSAFE.includes(name) && flow.unsafe >= UNSAFE_LIMIT }; };
   return flow;
 }
