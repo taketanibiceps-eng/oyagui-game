@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
-import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, CAR_ROUTE, STOP_MARKS, TOOL_SPOT } from './world.js';
+import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, BARRIERS, STOP_MARKS, TOOL_SPOT } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
 import { soilTexture, labelPlane } from './textures.js';
@@ -380,13 +380,8 @@ export function buildSite() {
       }
     };
     const [north, south, east] = SAFE_PATH;
-    const W = north[0]; const E = north[1]; const N = east[2]; const S = east[3]; const END = east[1];
-    barrier(W, north[2], W, north[3]); barrier(E, north[2], E, north[3]);       // 詰所・車の前 → 車両通路の手前
-    barrier(W, south[2], W, N - 0.3);                                           // 車両通路を渡った所 → 南（西側。倉庫へ出る所は開ける）
-    barrier(E, south[2], E, N);                                                 // 同じく東側
-    barrier(E, N, LANDING.x0 + 0.1, N);                                         // 掘削の南：北側（踊り場の口は開ける）
-    barrier(END, N, END, S);                                                    // 東の端
-    barrier(W, S, 5.7, S); barrier(7.3, S, 8.8, S); barrier(12.5, S, END, S);   // 南側（分電盤・道具置き場と作業台へ出る所は開ける）
+    const E = north[1]; const N = east[2]; const S = east[3];
+    for (const b of BARRIERS) barrier(...b);          // バーの位置は world.js（またいだかどうかの判定と同じ並び）
     // バーに下げる小さな札
     const tag = (x, z, ry) => {
       for (const r of [ry, ry + Math.PI]) {

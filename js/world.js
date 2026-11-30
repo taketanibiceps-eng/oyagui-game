@@ -32,6 +32,28 @@ export const SAFE_PATH = [
   [-7.4, 17.2, 5.9, 7.1],
   [15.9, 17.1, 5.6, 5.9],
 ];
+// 安全通路のバー（緑のコーンどうしをつなぐ、緑と白のバー）。[x0, z0, x1, z1]。出入りする所は、開けてある
+export const BARRIERS = (() => {
+  const [north, south, east] = SAFE_PATH;
+  const W = north[0]; const E = north[1]; const N = east[2]; const S = east[3]; const END = east[1];
+  return [
+    [W, north[2], W, north[3]], [E, north[2], E, north[3]],     // 詰所・車の前 → 車両通路の手前（北の端は開けてある）
+    [W, south[2], W, N - 0.3],                                  // 車両通路を渡った所 → 南（西側。倉庫へ出る所は開ける）
+    [E, south[2], E, N],                                        // 同じく東側
+    [E, N, LANDING.x0 + 0.1, N],                                // 掘削の南：北側（昇降階段の踊り場の口は開ける）
+    [END, N, END, S],                                           // 東の端
+    [W, S, 5.7, S], [7.3, S, 8.8, S], [12.5, S, END, S],        // 南側（分電盤・道具置き場と作業台へ出る所は開ける）
+  ];
+})();
+// a から b へ動いたとき、安全通路のバーをまたいだか（開けてある所を通るのは、またいだことにならない）
+export function crossesBar(a, b) {
+  const side = (px, pz, qx, qz, rx, rz) => (qx - px) * (rz - pz) - (qz - pz) * (rx - px);
+  return BARRIERS.some(([x0, z0, x1, z1]) => {
+    const d1 = side(x0, z0, x1, z1, a.x, a.z); const d2 = side(x0, z0, x1, z1, b.x, b.z);
+    const d3 = side(a.x, a.z, b.x, b.z, x0, z0); const d4 = side(a.x, a.z, b.x, b.z, x1, z1);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  });
+}
 // 車両通路を渡る手前の、一時停止の足のマーク。toward：渡るときに歩く向き
 export const STOP_MARKS = [
   { x: -8.0, z: CAR_ROUTE.z0 - 0.6, toward: 'south' },

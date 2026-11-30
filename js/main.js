@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import * as T from './text.js';
 import { createFlow, BOARDS_TOTAL, UNSAFE, UNSAFE_LIMIT } from './flow.js';
-import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, TOOL_SPOT, groundY, surfaceY, zoneOf, inSwing, nearest } from './world.js';
+import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, TOOL_SPOT, groundY, surfaceY, zoneOf, inSwing, nearest, crossesBar } from './world.js';
 import { createWalker } from './walk.js';
 import { TOOLS, GEAR, CARRY_MAX, createInventory, judge, judgeGear, toolName } from './tools.js';
 import { BAY, createSoil, rectOf, pileId } from './soil.js';
@@ -973,7 +973,10 @@ async function boot() {
 
       if (mode === 'walk' && !ui.panel && !busy && live) {
         const inp = input.readWalk(dt);
+        const stepFrom = { x: walker.pos.x, z: walker.pos.z };
         walker.step(inp, dt, { carrying: flow.carrying, heavy: heavy() });
+        // 安全通路のバーをまたいだ：不安全行動。またぐ前の所へ戻して、止める
+        if (crossesBar(stepFrom, walker.pos)) { walker.set(stepFrom.x, stepFrom.z); wrong('overBar'); }
         const zone = zoneOf(walker.pos.x, walker.pos.z);
         // 動いている重機の旋回範囲
         if (inSwing(walker.pos, { ...HOE, working: true })) {
