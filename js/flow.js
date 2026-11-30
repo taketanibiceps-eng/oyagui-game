@@ -23,8 +23,8 @@ export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'noLicense', '
 // 不安全行動（けがにつながる行い）。3回目で、元請けが飛んできて退場になる。手順や出来の間違いは数えない
 export const UNSAFE = ['noGear', 'swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand'];
 export const UNSAFE_LIMIT = 3;
-// 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場／ejected＝不安全行動3回で退場
-export const BAD_ENDS = ['fall', 'expelled', 'ejected'];
+// 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場／ejected＝不安全行動3回で退場／kickback＝立ち位置が悪く、丸のこのキックバックで労災事故
+export const BAD_ENDS = ['fall', 'expelled', 'ejected', 'kickback'];
 
 // その操作に要る道具（どれか1つあればよい）
 const NEEDS = {

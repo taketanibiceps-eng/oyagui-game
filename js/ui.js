@@ -274,6 +274,9 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 悪い結末（労災事故・現場退場）
+    // 画面を一瞬赤くする（けがをした瞬間）
+    flash() { const f = el('div', 'flash'); root.append(f); setTimeout(() => f.remove(), 800); },
+
     showBad({ title, lines, face }) {
       paused = true;
       const parts = [el('div', 'bad-title', title), list('bad-lines', lines), button(BUTTON.retry, 'primary', () => onAction('retry'))];

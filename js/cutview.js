@@ -13,6 +13,8 @@ const ZC = (B.z0 + B.z1) / 2;                  // 作業台の奥行きの真ん
 const TOP = 0.75;                              // 作業台の上の面の高さ
 const FRONT = ZC + BOARD_H / 2;                // 板の手前の辺
 export const CUT_VIEW = { cx: X0 + 0.95, cy: 0.66, z: FRONT, w: 2.7, h: 1.5, lift: 1.1 };   // 少し上から見下ろす
+export const STANCE_VIEW = { cx: X0 + 1.3, cy: 1.0, z: FRONT + 0.45, w: 3.6, h: 3.3, lift: 2.0 };   // 立ち位置を選ぶとき：人の全身が入るように引く
+const STANCE_X = { left: -0.7, behind: 0, right: 0.7 };   // 切る線から見た、立ち位置の左右
 
 const lambert = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
 
@@ -82,15 +84,12 @@ export function createCutView(toolModels = new Map()) {
   drum.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   root.add(drum);
 
-  // 立つ位置の印（足もとの丸）
-  const spot = new THREE.Mesh(new THREE.CircleGeometry(0.2, 20), new THREE.MeshBasicMaterial({ color: 0xf6c21c, transparent: true, opacity: 0.85 }));
-  spot.rotation.x = -Math.PI / 2; root.add(spot);
 
   // 切りくず
   const dust = [];
   const dustGeo = new THREE.BoxGeometry(0.012, 0.012, 0.012); const dustMat = lambert(0xe8cf9c);
   for (let i = 0; i < 24; i++) { const m = new THREE.Mesh(dustGeo, dustMat); m.visible = false; root.add(m); dust.push({ m, vx: 0, vy: 0, vz: 0, life: 0 }); }
-  let dustNext = 0; let fall = 0;
+  let dustNext = 0; let fall = 0; let kick = 0;
 
   const view = {
     root,
@@ -127,14 +126,19 @@ export function createCutView(toolModels = new Map()) {
         tapeCase.position.set(cutX + 0.035, y + 0.055, ZC + BOARD_H * 0.22);
       }
       // 丸のこ：墨があれば、その線の手前から奥へ進む。無ければ作業台の上に置いてある
-      const p = cut.phase === 'setup' ? 0 : cut.phase === 'cutting' ? cut.progress : 1;
+      const p = cut.phase === 'setup' ? 0 : cut.phase === 'cutting' || cut.phase === 'kick' ? cut.progress : 1;
       if (cut.mark === null) sawHolder.position.set(X0 + 0.35, TOP, ZC);
       else sawHolder.position.set(cutX - 0.02, y + 0.03, FRONT + 0.16 - p * (BOARD_H + 0.3));
+      // キックバック：丸のこが、立っている人のほうへ跳ね返る
+      kick = cut.phase === 'kick' ? Math.min(1, kick + dt * 3.4) : 0;
+      if (kick > 0) {
+        const from = sawHolder.position; const tx = cutX + STANCE_X[cut.stance] * 0.9;
+        sawHolder.position.set(from.x + (tx - from.x) * kick, from.y + 0.42 * kick + Math.sin(kick * Math.PI) * 0.3, from.z + (FRONT + 0.58 - from.z) * kick);
+      }
+      sawHolder.rotation.x = kick * 2.4;
       clamp.visible = cut.clamped;
       clamp.position.set(X0 + Math.min(BENCH - 0.12, Math.max(0.15, cut.cutLine() - 0.35)), y + 0.02, FRONT + 0.02);
       drum.visible = !!powered;
-      spot.visible = cut.stance !== null && cut.mark !== null;
-      spot.position.set(cut.stance === 'behind' ? cutX : cutX - 0.55, 0.02, FRONT + 0.95);
       if (cut.phase === 'cutting' && cut.progress > 0 && cut.progress < 1 && Math.random() < 0.6) {
         const d = dust[dustNext]; dustNext = (dustNext + 1) % dust.length;
         d.m.visible = true; d.m.position.copy(sawHolder.position); d.m.position.y = y + 0.04;
@@ -147,6 +151,8 @@ export function createCutView(toolModels = new Map()) {
         if (d.life <= 0) d.m.visible = false;
       }
     },
+    // 立ち位置（足もと）。where：'left'｜'behind'｜'right'
+    stancePoint: (cut, where) => ({ x: X0 + cut.cutLine() + STANCE_X[where], z: FRONT + 0.75 }),
     // 札を出す位置
     markPoint: (cut) => ({ x: X0 + cut.cutLine(), y: TOP + 0.3, z: FRONT }),
     gapPoint: () => ({ x: X0 + 0.5, y: TOP + 0.52, z: FRONT }),

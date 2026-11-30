@@ -8,14 +8,14 @@ import { createWalker } from './walk.js';
 import { TOOLS, GEAR, CARRY_MAX, createInventory, judge, judgeGear, toolName } from './tools.js';
 import { BAY, createSoil, rectOf, pileId } from './soil.js';
 import { gapFor, fits, createBoardFit, boardQuality, KAKARI_OK, KAKARI_MIN, BOARD_H } from './board.js';
-import { createCut } from './cut.js';
+import { createCut, STANCES } from './cut.js';
 import { finish1, score, formatTime, MISTAKE_SECONDS, EXTRA_SECONDS } from './score.js';
 import { createScene, webglAvailable } from './scene.js';
 import { buildSite } from './site.js';
 import { makePerson, makeHoe } from './actors.js';
 import { loadModels, personFromModel, hoeFromModel, toolIcons, stockStore } from './assets.js';
 import { createWorkView, VIEW, CHECK_POINTS, boardY, sideCam } from './workview.js';
-import { createCutView, CUT_VIEW } from './cutview.js';
+import { createCutView, CUT_VIEW, STANCE_VIEW } from './cutview.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
 import { createSound } from './sound.js';
@@ -129,6 +129,16 @@ async function boot() {
   const boss = person({ vest: 0x2456a6, wear: 0x2456a6, helmet: 0xffffff, skin: 0xd02a1e }, { vest: 0x2456a6, wear: 0x2456a6, helmet: 0xffffff });
   boss.root.visible = false; boss.root.scale.setScalar(1.06);
   scene.add(player.root, foreman.root, partner.root, crew[0].root, crew[1].root, hoe.root, boss.root);
+  // 立ち位置を選ぶときに出す、半透明の人（体を逃がした左・丸のこの真後ろ・体を逃がした右）
+  const ghosts = STANCES.map((where) => {
+    const p = person({}, { vest: 0xf2c21a });
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 });
+    p.root.traverse((o) => { if (o.isMesh) { o.material = mat; o.castShadow = false; } });
+    p.setPose('work');
+    p.root.visible = false;
+    scene.add(p.root);
+    return { where, person: p, mat };
+  });
   const view = createWorkView(soil, models.tools);
   const cutView = createCutView(models.tools);
   scene.add(view.root, cutView.root);
@@ -163,6 +173,7 @@ async function boot() {
   let scraping = false;
   let stepCount = 0;
   let cutDrag = null;              // 切る場面で、いま指で動かしている物（'mark'｜'board'）
+  let cutMoved = false;            // 今の押しで、線か板を動かしたか（動かしたら、離しても「押した」ことにしない）
 
   function screenPos(who) {
     const rect = canvas.getBoundingClientRect();
@@ -186,6 +197,17 @@ async function boot() {
     await ui.stop(T.MISTAKE[name], T.penaltyLine(MISTAKE_SECONDS) + (unsafe ? '　' + T.unsafeLine(flow.unsafe, UNSAFE_LIMIT) : ''));
     busy = false;
     refresh();
+  }
+  // 立ち位置が悪いまま切った：丸のこがキックバックして、けがをする（労災事故で終わり）
+  async function kickback() {
+    busy = true;
+    input.reset();
+    sound.play('mistake'); sound.play('thud');
+    ui.flash();
+    refresh();
+    await wait(fast ? 150 : 1300);          // 丸のこが跳ね返るのを見せる
+    busy = false;
+    badEnd('kickback');
   }
   // 不安全行動が3回：元請けが鬼の形相で飛んできて、退場を言い渡す
   async function eject() {
@@ -226,11 +248,12 @@ async function boot() {
   // 悪い結末（労災事故・現場退場）：そこで終わり
   function badEnd(kind) {
     if (!flow.send('bad:' + kind).ok) return;
-    input.reset(); mode = 'walk'; player.root.visible = true;
+    input.reset();
+    if (kind !== 'kickback') { mode = 'walk'; player.root.visible = true; }
     lastResult = { bad: kind, rank: null, mistakes: flow.mistakes };
     sound.play('mistake'); sound.play('result', 'E');
     refresh();
-    ui.showBad(T.BAD[kind]);
+    ui.showBad(kind === 'kickback' ? { ...T.BAD.kickback, lines: [T.KICK_LINE[cut.stance], ...T.BAD.kickback.lines] } : T.BAD[kind]);
   }
 
   // ---- 朝の円陣（ツールボックスミーティング）：有資格者の確認 → 自己申告 → 作業指示 ----
@@ -479,7 +502,6 @@ async function boot() {
     }
     if (event === 'cut:cover') { cut.checkCover(); sound.play('click'); refresh(); return; }
     if (event === 'cut:clamp') { if (!lack('clamp')) { cut.clamp(); sound.play('click'); refresh(); } return; }
-    if (event === 'cut:stance') { cut.stand(cut.stance === 'side' ? 'behind' : 'side'); sound.play('click'); refresh(); return; }
     if (event === 'cut:start') {
       if (lack('saw')) return;
       const r = cut.begin({ powered });
@@ -631,7 +653,6 @@ async function boot() {
           { event: 'cut:depth', label: T.CUT.depth[cut.depth], on: false },
           { event: 'cut:cover', label: T.CUT.cover(cut.coverChecked), on: cut.coverChecked },
           { event: 'cut:clamp', label: T.CUT.clamp(cut.clamped), on: cut.clamped },
-          { event: 'cut:stance', label: T.CUT.stance[cut.stance || 'none'], on: false },
         ];
       } else if (cut.phase === 'spin') buttons.push({ event: 'cut:put', label: T.BUTTON.cutPut, kind: 'signal' });
     }
@@ -794,6 +815,19 @@ async function boot() {
   }
 
   // ---- 矢板を切る画面：指の動きを、板・墨・丸のこの動きに直す ----
+  // 立ち位置を選ぶ所か（クランプで止めたあと、切り始めるまで）
+  const stanceOpen = () => mode === 'cut' && cut.phase === 'setup' && cut.clamped;
+  // 押した所にいる半透明の人の立ち位置。いなければ null
+  function stanceAt(x, y) {
+    let best = null;
+    for (const where of STANCES) {
+      const p = cutView.stancePoint(cut, where);
+      const head = scene.screenOf(p.x, 1.8, p.z); const foot = scene.screenOf(p.x, 0, p.z);
+      const dx = Math.abs(x - (head.x + foot.x) / 2);
+      if (y > head.y - 8 && y < foot.y + 8 && dx < 40 && (!best || dx < best.dx)) best = { where, dx };
+    }
+    return best ? best.where : null;
+  }
   function handleCut(w, dt) {
     const rect = canvas.getBoundingClientRect();
     const at = (x, y) => scene.floorPoint(x, y, cutView.boardY);
@@ -802,18 +836,21 @@ async function boot() {
       const u = (p) => cutView.toU(p.x) - cut.pos;          // 板の左端からの長さ
       if (w.pressed) {
         const p = at(w.pressed.x, w.pressed.y);
-        cutDrag = null;
+        cutDrag = null; cutMoved = false;
         if (p && cutView.onBoard(cut, p.x, p.z)) cutDrag = cut.hatched ? 'board' : 'mark';
       }
       if (w.down && cutDrag && (w.dx || w.dy)) {
         const a = at(w.x - w.dx, w.y); const b = at(w.x, w.y);
         if (a && b) {
-          if (cutDrag === 'board') cut.slide(b.x - a.x);
+          if (cutDrag === 'board') { cut.slide(b.x - a.x); cutMoved = true; }
           else if (cut.clamped) note('markLocked');
-          else if (!lack('measure')) cut.setMark(u(b));
+          else if (!lack('measure')) { cut.setMark(u(b)); cutMoved = true; }
         }
       }
-      if (w.tapped) {
+      // 立ち位置：半透明の人を押して選ぶ
+      const stand = w.tapped && stanceOpen() ? stanceAt(w.tapped.x, w.tapped.y) : null;
+      if (stand) { cut.stand(stand); sound.play('click'); }
+      if (w.tapped && !stand && !cutMoved) {
         const p = at(w.tapped.x, w.tapped.y);
         if (p && cutView.onBoard(cut, p.x, p.z)) {
           if (cut.mark === null) { if (!lack('measure')) { cut.setMark(u(p)); sound.play('click'); } }
@@ -827,11 +864,12 @@ async function boot() {
       const amount = w.down ? Math.hypot(w.dx, w.dy) / rect.height : 0;
       const r = cut.feed(amount, dt);
       if (r && r.mistake) wrong(r.mistake);
+      if (r && r.kickback) kickback();
       if (cut.phase === 'spin') refresh();
     }
     const before = cut.stopped;
     cut.tick(dt);
-    const stepNow = cut.phase + ':' + cut.step;
+    const stepNow = cut.phase + ':' + cut.step + ':' + cut.stance;
     if ((!before && cut.stopped) || stepNow !== lastCutStep) { lastCutStep = stepNow; refresh(); }
   }
 
@@ -876,8 +914,9 @@ async function boot() {
   function cutMarks() {
     const out = [];
     const put = (id, p, text, kind) => { const q = scene.screenOf(p.x, p.y, p.z); out.push({ id, x: q.x, y: q.y, text, kind }); };
-    put('cgap', cutView.gapPoint(), T.CUT.gap(measuredMm), 'label');
-    if (cut.phase === 'setup') put('cmark', cutView.markPoint(cut), cut.mark === null ? T.CUT.noMark : T.CUT.mark(mm(cut.mark)), 'label');
+    if (!stanceOpen() && cut.phase !== 'kick') put('cgap', cutView.gapPoint(), T.CUT.gap(measuredMm), 'label');
+    if (cut.phase === 'setup' && !stanceOpen()) put('cmark', cutView.markPoint(cut), cut.mark === null ? T.CUT.noMark : T.CUT.mark(mm(cut.mark)), 'label');
+    if (stanceOpen()) for (const where of STANCES) { const p = cutView.stancePoint(cut, where); put('st' + where, { x: p.x, y: where === 'behind' ? 2.28 : 1.95, z: p.z }, T.CUT.stand[where], cut.stance === where ? 'checked' : 'label'); }
     if (cut.phase === 'spin') put('cspin', cutView.sawPoint(cut), cut.stopped ? T.CUT.stopped : T.CUT.spinning, cut.stopped ? 'good' : 'bad');
     return out;
   }
@@ -904,7 +943,9 @@ async function boot() {
       models: { worker: !!models.worker, hoe: !!models.hoe, tools: models.tools.size },
       get fit() { return fit; }, get cut() { return cut; }, get powered() { return powered; }, get mode() { return mode; }, get hand() { return hand; }, get elapsed() { return elapsed; },
       get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, get tbmAsk() { return tbmAsk; },
-      get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get boss() { return bossAt ? { x: bossAt.x, z: bossAt.z, visible: boss.root.visible } : null; },
+      get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get stanceShown() { return ghosts[0].person.root.visible; },
+      stancePoint: (where) => { const p = cutView.stancePoint(cut, where); return scene.screenOf(p.x, 1.0, p.z); },
+      get boss() { return bossAt ? { x: bossAt.x, z: bossAt.z, visible: boss.root.visible } : null; },
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
       fingerY: (y) => aimToFinger(y, canvas.getBoundingClientRect()),
@@ -1001,12 +1042,24 @@ async function boot() {
         carried.rotation.y = -walker.facing;
       }
 
+      // 立ち位置を選ぶ引いた視点では、手前に立っている相番者が画面をふさぐので、その間だけ見せない
+      partner.root.visible = !(stanceOpen() || (mode === 'cut' && cut.phase === 'kick'));
+      // 立ち位置の半透明の人：選んだ人は、黄色く濃くする
+      for (const g of ghosts) {
+        const hit = mode === 'cut' && cut.phase === 'kick' && cut.stance === g.where;      // キックバックで丸のこが当たる人
+        g.person.root.visible = stanceOpen() || hit;
+        if (!g.person.root.visible) continue;
+        const p = cutView.stancePoint(cut, g.where);
+        g.person.place(p.x, 0, p.z, 0);
+        const on = cut.stance === g.where;
+        g.mat.opacity = hit ? 0.6 : on ? 0.72 : 0.4; g.mat.color.setHex(hit ? 0xd8281e : on ? 0xf6c21c : 0xffffff);
+      }
       view.syncSoil();
       view.update(dt);
       cutView.sync(cut, { powered }, dt);
       if (mode === 'work' && viewSide) { const c = sideCam(viewSide); scene.lookFrom(c.pos, c.look, dt); }
       else if (mode === 'work') scene.work(VIEW, dt, 0, ui.handWidth());
-      else if (mode === 'cut') scene.work(CUT_VIEW, dt, ui.panelWidth(), 0);
+      else if (mode === 'cut') scene.work(stanceOpen() || cut.phase === 'kick' ? STANCE_VIEW : CUT_VIEW, dt, ui.panelWidth(), 0);
       else scene.follow({ x: walker.pos.x, y: py, z: walker.pos.z }, walker.yaw, dt);
       const sawing = mode === 'cut' && (cut.phase === 'cutting' || (cut.phase === 'spin' && !cut.stopped));
       sound.spray(sawing || (scraping && mode === 'work'), sawing ? 1 : 5);

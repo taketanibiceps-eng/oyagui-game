@@ -78,6 +78,8 @@ body { font-family: var(--font); color: var(--white); -webkit-user-select: none;
 .bubbles { position: absolute; inset: 0; }
 .bubble { position: absolute; transform: translate(-50%, -100%); padding: 6px 12px; font-weight: bold; font-size: 15px; border-radius: 4px; border: 2px solid var(--navy); white-space: nowrap; color: #1a1a1a; background: #fff; }
 .bubble-player { background: var(--yellow); }
+.flash { position: absolute; inset: 0; background: rgba(216, 40, 30, 0.6); pointer-events: none; animation: flash 0.8s ease-out forwards; }
+@keyframes flash { from { opacity: 1; } to { opacity: 0; } }
 .bubble-boss { background: var(--red); color: #fff; font-size: 22px; border-color: #1a1a1a; }
 .bad-face { line-height: 0; margin: 0 0 2px; }
 
