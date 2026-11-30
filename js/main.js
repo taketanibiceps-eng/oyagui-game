@@ -33,7 +33,7 @@ const CIRCLE = {
   crew1: { x: -12.0, z: -6.2, facing: Math.PI / 2 },
   crew2: { x: -9.3, z: -7.4, facing: -Math.PI * 0.75 },
 };
-const PARTNER_PATH = [{ x: -3.5, z: 3.6 }, { x: 9.8, z: 10.7 }];   // 円陣のあと、作業台のそばへ（のり面をよけて歩く）
+const PARTNER_PATH = [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.5 }, { x: 9.8, z: 6.5 }, { x: 9.8, z: 10.7 }];   // 円陣のあと、安全通路を通って作業台のそばへ
 const PARTNER_HOME = { x: 9.8, z: 10.7 };        // 相番者は、作業台のそばで待っている
 const PANEL_SPOT = { x: 6.9, z: 10.5 };          // 分電盤の前
 const PARTNER_HOLD = { x: 10.42, z: -6.38 };     // 矢板を持っている位置（画面に入る所）

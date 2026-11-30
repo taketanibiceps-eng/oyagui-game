@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
-import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, TOOL_SPOT } from './world.js';
+import { SITE, PIT, RAMP, STAIR, LANDING, BLOCKS, SAFE_PATH, CAR_ROUTE, STOP_MARKS, TOOL_SPOT } from './world.js';
 import { BAY } from './soil.js';
 import { BOARD_H } from './board.js';
 import { soilTexture, labelPlane } from './textures.js';
@@ -353,29 +353,73 @@ export function buildSite() {
 
   // ---- 安全通路（詰所・車の前から、昇降階段まで）と、道具置き場 ----
   {
-    const green = new THREE.MeshLambertMaterial({ color: 0x2f9e5b });
-    const white = new THREE.MeshLambertMaterial({ color: 0xf4f4f0 });
-    const strip = (x0, x1, z0, z1) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), green);
-      m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, 0.015, (z0 + z1) / 2); g.add(m);
+    // 安全通路：緑のカラーコーンと、緑と白のバーで簡易に作る。出入りする所は、開けておく
+    const coneMat = new THREE.MeshLambertMaterial({ color: 0x1f9d55 });
+    const baseMat = new THREE.MeshLambertMaterial({ color: 0x1b5c38 });
+    const barMat = new THREE.MeshLambertMaterial({ map: canvasTexture(8, 64, (ctx, w, h) => { ctx.fillStyle = '#f4f4f0'; ctx.fillRect(0, 0, w, h); ctx.fillStyle = '#17964f'; ctx.fillRect(0, 0, w, h / 2); }) });
+    const placed = new Set();
+    const cone = (x, z) => {
+      const key = x.toFixed(2) + ',' + z.toFixed(2);
+      if (placed.has(key)) return;
+      placed.add(key);
+      box(0.38, 0.03, 0.38, baseMat, x, 0.015, z);
+      const c = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.7, 12), coneMat); c.position.set(x, 0.38, z); c.castShadow = true; g.add(c);
     };
-    const line = (x0, x1, z0, z1) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), white); m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, 0.02, (z0 + z1) / 2); g.add(m); };
-    for (const [x0, x1, z0, z1] of SAFE_PATH) {
-      strip(x0, x1, z0, z1);
-      const along = (x1 - x0) > (z1 - z0);
-      if (along) { line(x0, x1, z0, z0 + 0.08); line(x0, x1, z1 - 0.08, z1); } else { line(x0, x0 + 0.08, z0, z1); line(x1 - 0.08, x1, z0, z1); }
+    // コーンを2m以内の間隔で並べ、コーンどうしを緑と白のバーでつなぐ
+    const barrier = (x0, z0, x1, z1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0); const n = Math.max(1, Math.ceil(len / 2.0 - 1e-6));
+      const at = (i) => [x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n];
+      for (let i = 0; i <= n; i++) cone(...at(i));
+      for (let i = 0; i < n; i++) {
+        const [ax, az] = at(i); const [bx, bz] = at(i + 1); const l = Math.hypot(bx - ax, bz - az);
+        const geo = new THREE.CylinderGeometry(0.018, 0.018, l, 8);
+        const uv = geo.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setY(k, uv.getY(k) * l / 0.5);     // 緑と白を25cmずつ
+        const bar = new THREE.Mesh(geo, barMat);
+        bar.rotation.z = Math.PI / 2; bar.rotation.y = -Math.atan2(bz - az, bx - ax);
+        bar.position.set((ax + bx) / 2, 0.6, (az + bz) / 2); bar.castShadow = true; g.add(bar);
+      }
+    };
+    const [north, south, east] = SAFE_PATH;
+    const W = north[0]; const E = north[1]; const N = east[2]; const S = east[3]; const END = east[1];
+    barrier(W, north[2], W, north[3]); barrier(E, north[2], E, north[3]);       // 詰所・車の前 → 車両通路の手前
+    barrier(W, south[2], W, N - 0.3);                                           // 車両通路を渡った所 → 南（西側。倉庫へ出る所は開ける）
+    barrier(E, south[2], E, N);                                                 // 同じく東側
+    barrier(E, N, LANDING.x0 + 0.1, N);                                         // 掘削の南：北側（踊り場の口は開ける）
+    barrier(END, N, END, S);                                                    // 東の端
+    barrier(W, S, 5.7, S); barrier(7.3, S, 8.8, S); barrier(12.5, S, END, S);   // 南側（分電盤・道具置き場と作業台へ出る所は開ける）
+    // バーに下げる小さな札
+    const tag = (x, z, ry) => {
+      for (const r of [ry, ry + Math.PI]) {
+        const t = labelPlane('安全通路', { width: 0.62, height: 0.2, bg: '#ffffff', fg: '#17964f' });
+        t.position.set(x, 0.46, z); t.rotation.y = r; t.userData.keep = true; g.add(t);
+      }
+    };
+    tag(E, (south[2] + N) / 2, Math.PI / 2); tag(-1.0, N, 0); tag(-1.0, S, 0); tag(14.0, S, 0);
+    // 車両通路（のり面の正面 → 場外）を渡る手前：一時停止の足のマーク。ここには安全通路を作らない
+    const stopMap = canvasTexture(256, 208, (ctx, w, h) => {
+      ctx.fillStyle = '#f6c21c'; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(48, 14, w - 96, 56);
+      ctx.strokeStyle = '#d8281e'; ctx.lineWidth = 6; ctx.strokeRect(48, 14, w - 96, 56);
+      ctx.fillStyle = '#d8281e'; ctx.font = 'bold 44px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('とまれ', w / 2, 44);
+      ctx.fillStyle = '#1a1a1a';
+      for (const cx of [w / 2 - 30, w / 2 + 30]) {
+        ctx.beginPath(); ctx.ellipse(cx, 116, 19, 30, 0, 0, Math.PI * 2); ctx.fill();      // 足の前のほう
+        ctx.beginPath(); ctx.ellipse(cx, 166, 15, 17, 0, 0, Math.PI * 2); ctx.fill();      // かかと
+      }
+      ctx.font = 'bold 22px ' + FONT;
+      ctx.fillText('左', 34, 140); ctx.fillText('右', w - 34, 140);
+      ctx.font = 'bold 17px ' + FONT;
+      ctx.fillText('よし', 34, 166); ctx.fillText('よし', w - 34, 166);
+    });
+    stopMap.wrapS = stopMap.wrapT = THREE.ClampToEdgeWrapping;
+    const stopMat = new THREE.MeshBasicMaterial({ map: stopMap });
+    for (const m of STOP_MARKS) {
+      const mark = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.81), stopMat);
+      mark.rotation.set(-Math.PI / 2, 0, m.toward === 'south' ? Math.PI : 0);     // 渡る向きに歩く人から、字が読める向き
+      mark.position.set(m.x, 0.02, m.z); mark.userData.keep = true; g.add(mark);
     }
-    // 看板は、人の頭より高い所に出す
-    const post = (text, x, z, ry, bg = '#1e8e4e') => {
-      const sign = labelPlane(text, { width: 1.3, height: 0.36, bg, fg: '#ffffff' });
-      sign.position.set(x, 2.75, z); sign.rotation.y = ry; sign.userData.keep = true; g.add(sign);
-      const back = labelPlane(text, { width: 1.3, height: 0.36, bg, fg: '#ffffff' });
-      back.position.set(x, 2.75, z); back.rotation.y = ry + Math.PI; back.userData.keep = true; g.add(back);
-      for (const d of [-0.6, 0.6]) box(0.05, 2.95, 0.05, M.fenceBase, x + Math.cos(ry) * d, 1.47, z - Math.sin(ry) * d);
-    };
-    post('安全通路', -8.0, -4.6, 0);
-    post('安全通路', 4.0, 7.3, 0);
-    post('安全通路', -8.0, 7.3, 0);
     // 道具置き場（青いシート）：ここに置いた道具は、作業中に使える
     const sheet = new THREE.MeshLambertMaterial({ color: 0x2c6fb3 });
     for (const [id, r] of Object.entries(TOOL_SPOT)) {
