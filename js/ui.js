@@ -1,0 +1,270 @@
+// 操作画面（3Dの上に重ねる DOM）。帯、ボタン、持ち物、吹き出し、止めて出す文、倉庫、結果。
+// 説明文は自動では出さない。出すのは「説明」を押したときだけ。
+
+import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BOARDS, RESULT, HAND_NONE } from './text.js';
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの間
+
+export function createUI(root, onAction, { screenPos } = {}) {
+  root.textContent = '';
+  const band = el('div', 'band');
+  const tools = el('div', 'tools');
+  const helpBtn = el('button', 'tool-btn', BUTTON.help);
+  const soundBtn = el('button', 'tool-btn', BUTTON.soundOn);
+  const orderBtn = el('button', 'tool-btn', BUTTON.order);
+  for (const [b, ev] of [[helpBtn, 'help'], [soundBtn, 'sound'], [orderBtn, 'order']]) {
+    b.type = 'button';
+    b.addEventListener('click', (e) => { e.preventDefault(); if (!paused && !panel) onAction(ev); });
+  }
+  tools.append(helpBtn, soundBtn, orderBtn);
+  const timer = el('div', 'timer');
+  const chip = el('div', 'chip');
+  const toast = el('div', 'toast');
+  const bar = el('div', 'bar');
+  const hand = el('div', 'hand');
+  const inventory = el('div', 'inventory');
+  const stick = el('div', 'stick'); const knob = el('div', 'stick-knob'); stick.append(knob);
+  const marks = el('div', 'marks');
+  const bubbles = el('div', 'bubbles');
+  const overlay = el('div', 'overlay');
+  const rotate = el('div', 'rotate', ROTATE);
+  root.append(marks, bubbles, band, tools, timer, chip, toast, bar, hand, inventory, stick, overlay, rotate);
+  for (const n of [band, tools, timer, chip, toast, hand, inventory, stick, overlay]) n.hidden = true;
+
+  let armedAt = 0;
+  let lastButtons = '';
+  let lastHand = '';
+  let paused = false;        // 文を出して止めている（時計も止まる）
+  let panel = null;          // 'store'｜'boards'：開いている間も時計は進む
+  let toastTimer = 0;
+  const liveBubbles = new Set();
+  const markNodes = new Map();
+  let storeButtons = null; let storeHeld = null;
+
+  function button(label, kind, handler) {
+    const b = el('button', 'btn btn-' + kind, label);
+    b.type = 'button';
+    b.addEventListener('click', (e) => { e.preventDefault(); handler(); });
+    return b;
+  }
+  function card(...children) {
+    overlay.textContent = '';
+    const c = el('div', 'card');
+    c.append(...children);
+    overlay.append(c);
+    overlay.hidden = false;
+    return c;
+  }
+  function closeOverlay() { overlay.hidden = true; overlay.textContent = ''; paused = false; panel = null; storeButtons = null; }
+  function list(className, lines) { const ul = el('ul', className); for (const line of lines) ul.append(el('li', '', line)); return ul; }
+
+  const ui = {
+    get paused() { return paused; },
+    get panel() { return panel; },
+    get armed() { return performance.now() >= armedAt; },
+    portrait: () => window.innerHeight > window.innerWidth,
+    close: closeOverlay,
+
+    showIntro(touch) {
+      paused = true;
+      card(el('h1', 'title', TITLE), list('how', [...INTRO, touch ? CONTROLS.touch : CONTROLS.mouse]),
+        button(BUTTON.start, 'primary', () => { closeOverlay(); onAction('start'); }));
+    },
+
+    setStep(label) { if (band.textContent !== label) band.textContent = label; band.hidden = !label; },
+    setTools(visible, orderVisible) { tools.hidden = !visible; orderBtn.hidden = !orderVisible; },
+    setSound(on) { soundBtn.textContent = on ? BUTTON.soundOn : BUTTON.soundOff; },
+    setTimer(text) { timer.hidden = text === null; if (text !== null && timer.textContent !== text) timer.textContent = text; },
+    setChip(text) { chip.hidden = !text; if (text && chip.textContent !== text) chip.textContent = text; },
+
+    // 右上のボタン。同じ並びなら作り直さない
+    setButtons(items) {
+      const key = items.map((b) => b.event + '=' + b.label).join('|');
+      if (key === lastButtons) return;
+      lastButtons = key;
+      armedAt = performance.now() + ARM_DELAY_MS;
+      bar.textContent = '';
+      for (const { event, label, kind } of items) {
+        bar.append(button(label, kind || 'act', () => { if (!paused && !panel && performance.now() >= armedAt) onAction(event); }));
+      }
+    },
+
+    // 歩いているときの持ち物（名前の並び）。null で隠す
+    setInventory(names) {
+      inventory.hidden = names === null;
+      if (names === null) return;
+      const text = names.length ? names.join('・') : STORE.none;
+      if (inventory.textContent !== text) inventory.textContent = text;
+    },
+
+    // 作業の画面で、手に持つ道具を選ぶ並び。items：[{id, label}]、current：今の道具
+    setHand({ visible, items = [], current = null }) {
+      hand.hidden = !visible;
+      if (!visible) return;
+      const n = items.length + 1;
+      const room = window.innerHeight - hand.offsetTop - 8 - (n - 1) * 3 - 8;
+      const h = Math.max(18, Math.min(30, Math.floor(room / n)));
+      if (hand.dataset.h !== String(h)) { hand.dataset.h = String(h); hand.style.setProperty('--hand-h', h + 'px'); }
+      const key = items.map((i) => i.id).join('|') + '>' + current;
+      if (key === lastHand) return;
+      lastHand = key;
+      hand.textContent = '';
+      for (const it of [{ id: 'none', label: HAND_NONE }, ...items]) {
+        const b = el('button', 'hand-btn' + ((current || 'none') === it.id ? ' is-on' : ''), it.label);
+        b.type = 'button';
+        b.dataset.tool = it.id;
+        // なぞっている指とは別の指でも持ち替えられるよう、pointerdown で受ける
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (!paused) onAction('hand:' + it.id); });
+        hand.append(b);
+      }
+    },
+
+    // 短い知らせ（操作への返事）。少しで消える
+    toasts: [],
+    toast(text, ms = 2600) {
+      ui.toasts.push(text);
+      toast.textContent = text; toast.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, ms);
+    },
+
+    bubble(who, text, ms = 1700) {
+      const b = el('div', 'bubble bubble-' + who, text);
+      const item = { who, node: b };
+      bubbles.append(b);
+      liveBubbles.add(item);
+      ui.update();
+      setTimeout(() => { b.remove(); liveBubbles.delete(item); }, ms);
+    },
+
+    // 画面を止めて、間違いの理由を出す。「わかった」で閉じる
+    stop(text, extra) {
+      paused = true;
+      return new Promise((resolve) => {
+        armedAt = performance.now() + ARM_DELAY_MS;
+        const c = card(el('div', 'stop-title', MISTAKE_TITLE), el('p', 'stop-text', text), el('p', 'stop-extra', extra || ''),
+          button(BUTTON.ok, 'primary', () => { if (performance.now() < armedAt) return; closeOverlay(); resolve(); }));
+        c.classList.add('card-stop');
+      });
+    },
+
+    showHelp({ title, lines }) {
+      paused = true;
+      const c = card(el('div', 'help-title', title), list('help-lines', lines), button(BUTTON.close, 'primary', closeOverlay));
+      c.classList.add('card-help');
+    },
+
+    // 指示のカード。「わかった」で閉じる
+    showOrder() {
+      paused = true;
+      return new Promise((resolve) => {
+        const c = card(el('div', 'order-title', ORDER.title), el('div', 'order-from', ORDER.from), list('order-lines', ORDER.lines),
+          button(BUTTON.ok, 'primary', () => { closeOverlay(); resolve(); }));
+        c.classList.add('card-order');
+      });
+    },
+
+    // 倉庫：道具を押して選ぶ。items：[{id, name}]、held：持っている id の並び
+    showStore(items, held, icons = new Map()) {
+      panel = 'store';
+      const grid = el('div', 'store-grid');
+      storeButtons = new Map();
+      for (const it of items) {
+        const b = el('button', 'store-item');
+        b.type = 'button'; b.dataset.tool = it.id;
+        if (icons.has(it.id)) { const img = el('img', 'store-pic'); img.src = icons.get(it.id); img.alt = ''; img.draggable = false; b.append(img); }
+        b.append(el('span', 'store-name', it.name));
+        b.addEventListener('click', (e) => { e.preventDefault(); onAction('store:toggle:' + it.id); });
+        storeButtons.set(it.id, b);
+        grid.append(b);
+      }
+      storeHeld = el('div', 'store-held');
+      const head = el('div', 'store-head');
+      head.append(el('div', 'store-title', STORE.title), el('div', 'store-hint', STORE.hint), button(BUTTON.storeDone, 'primary', () => { closeOverlay(); onAction('store:done'); }));
+      const c = card(head, grid, storeHeld);
+      c.classList.add('card-store');
+      ui.updateStore(held, items);
+    },
+    updateStore(held, items) {
+      if (!storeButtons) return;
+      for (const [id, b] of storeButtons) b.classList.toggle('is-on', held.includes(id));
+      const names = held.map((id) => (items.find((t) => t.id === id) || { name: id }).name);
+      storeHeld.textContent = STORE.held + '：' + (names.length ? names.join('・') : STORE.none);
+    },
+
+    // 矢板置き場：長さを見て選ぶ。boards：[{id, mm}]
+    showBoards(gapMm, boards) {
+      panel = 'boards';
+      const row = el('div', 'boards-row');
+      for (const b of boards) {
+        const btn = el('button', 'board-item', BOARDS.length(b.mm));
+        btn.type = 'button'; btn.dataset.board = b.id;
+        btn.addEventListener('click', (e) => { e.preventDefault(); onAction('pick:' + b.id); });
+        row.append(btn);
+      }
+      const c = card(el('div', 'store-title', BOARDS.title), el('div', 'boards-gap', BOARDS.gap(gapMm)), row,
+        button(BUTTON.close, 'act', () => { closeOverlay(); }));
+      c.classList.add('card-store');
+    },
+
+    showResult({ rank, lines }) {
+      paused = true;
+      const head = el('div', 'rank-row');
+      head.append(el('div', 'rank rank-' + rank, rank), el('div', 'rank-word', RESULT.rankWord[rank]));
+      const c = card(el('div', 'result-title', RESULT.title), head, list('result-lines', lines),
+        button(BUTTON.retry, 'primary', () => onAction('retry')));
+      c.classList.add('card-result');
+    },
+
+    // 歩くスティックの輪（指を置いた所に出す）
+    setStick(s) {
+      stick.hidden = !s.active;
+      if (!s.active) return;
+      const base = root.getBoundingClientRect();
+      stick.style.left = (s.ox - base.left) + 'px'; stick.style.top = (s.oy - base.top) + 'px';
+      knob.style.transform = 'translate(' + (s.x * 40) + 'px,' + (s.y * 40) + 'px)';
+    },
+
+    // 3Dの物に付ける札（数字や確認の印）。items：[{id, x, y, text, kind, event}]
+    setMarks(items) {
+      const base = root.getBoundingClientRect();
+      const seen = new Set();
+      for (const it of items) {
+        seen.add(it.id);
+        let node = markNodes.get(it.id);
+        if (!node) {
+          node = el(it.event ? 'button' : 'div', 'mark');
+          if (it.event) { node.type = 'button'; node.addEventListener('click', (e) => { e.preventDefault(); if (!paused) onAction(node.dataset.event); }); }
+          markNodes.set(it.id, node);
+          marks.append(node);
+        }
+        if (it.event) node.dataset.event = it.event;
+        const cls = 'mark mark-' + (it.kind || 'label');
+        if (node.className !== cls) node.className = cls;
+        if (node.textContent !== it.text) node.textContent = it.text;
+        node.style.left = (it.x - base.left) + 'px'; node.style.top = (it.y - base.top) + 'px';
+      }
+      for (const [id, node] of markNodes) if (!seen.has(id)) { node.remove(); markNodes.delete(id); }
+    },
+
+    // 吹き出しを、話している人の頭の上に置き直す（毎コマ呼ぶ）
+    update() {
+      if (!screenPos) return;
+      const base = root.getBoundingClientRect();
+      for (const { who, node } of liveBubbles) {
+        const p = screenPos(who);
+        const x = Math.min(Math.max(p.x - base.left, 90), base.width - 90);
+        const y = Math.min(Math.max(p.y - base.top, 96), base.height - 60);
+        node.style.left = x + 'px'; node.style.top = y + 'px';
+      }
+    },
+  };
+  return ui;
+}

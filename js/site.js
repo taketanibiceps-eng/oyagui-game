@@ -1,0 +1,306 @@
+// 現場の動かない物（地面、掘削、土留め壁、詰所、倉庫、仮囲い など）を組み立てる。
+// 配置は world.js の数字に合わせる。
+
+import * as THREE from '../vendor/three.module.min.js';
+import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
+import { SITE, PIT, RAMP, BLOCKS } from './world.js';
+import { BAY } from './soil.js';
+import { BOARD_H } from './board.js';
+import { soilTexture, labelPlane } from './textures.js';
+
+const FONT = '"Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif';
+
+function canvasTexture(w, h, draw, repeatX = 1, repeatY = 1) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  draw(canvas.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function seeded(seed) { let s = seed; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; }
+
+// 横矢板（木の板を横に並べた模様）。1枚の高さが絵の1/4
+export function plankTexture() {
+  return canvasTexture(256, 256, (ctx, w, h) => {
+    const rnd = seeded(11);
+    for (let i = 0; i < 4; i++) {
+      const y = i * h / 4;
+      const tone = 150 + Math.floor(rnd() * 30);
+      ctx.fillStyle = 'rgb(' + (tone + 28) + ',' + (tone - 4) + ',' + (tone - 52) + ')';
+      ctx.fillRect(0, y, w, h / 4);
+      ctx.strokeStyle = 'rgba(70,45,20,0.28)'; ctx.lineWidth = 1;
+      for (let k = 0; k < 9; k++) { const yy = y + 4 + rnd() * (h / 4 - 8); ctx.beginPath(); ctx.moveTo(0, yy); ctx.bezierCurveTo(w * 0.3, yy + rnd() * 6 - 3, w * 0.7, yy + rnd() * 6 - 3, w, yy); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(40,25,10,0.75)'; ctx.fillRect(0, y, w, 3);
+    }
+  });
+}
+
+function steelTexture() {
+  return canvasTexture(128, 256, (ctx, w, h) => {
+    const rnd = seeded(5);
+    ctx.fillStyle = '#6a4636'; ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) { ctx.fillStyle = 'rgba(' + (60 + rnd() * 80) + ',' + (30 + rnd() * 40) + ',' + (20 + rnd() * 20) + ',0.35)'; ctx.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 2 + rnd() * 9); }
+  });
+}
+
+function corrugated(color) {
+  return canvasTexture(64, 64, (ctx, w, h) => {
+    ctx.fillStyle = color; ctx.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 16) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(x, 0, 5, h); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(x + 8, 0, 4, h); }
+  });
+}
+
+function numberPlate(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128; canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = '#c0392b'; ctx.font = 'bold 96px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, 64, 70);
+  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshBasicMaterial({ map: tex }));
+}
+
+// 同じ材料の物をまとめて、描く回数を減らす。userData.keep の付いた物はそのまま残す
+function mergeStatic(group) {
+  group.updateMatrixWorld(true);
+  const out = new THREE.Group();
+  const buckets = new Map();
+  for (const child of [...group.children]) {
+    if (child.userData.keep) { out.add(child); continue; }
+    child.traverse((o) => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      const shape = Object.keys(geo.attributes).sort().map((k) => k + geo.attributes[k].itemSize).join(',') + (geo.index ? '|i' : '|n');
+      const key = o.material.uuid + '|' + shape + '|' + (o.castShadow ? 'c' : 'n');
+      if (!buckets.has(key)) buckets.set(key, { material: o.material, list: [], cast: o.castShadow });
+      buckets.get(key).list.push(geo);
+    });
+  }
+  for (const { material, list, cast } of buckets.values()) {
+    const geo = list.length === 1 ? list[0] : mergeGeometries(list, false);
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.receiveShadow = true; mesh.castShadow = cast;
+    out.add(mesh);
+  }
+  return out;
+}
+
+export function buildSite() {
+  const g = new THREE.Group();
+  const M = {
+    soil: new THREE.MeshLambertMaterial({ map: soilTexture(1) }),
+    pitSoil: new THREE.MeshLambertMaterial({ map: soilTexture(1), color: 0xb9a48c }),
+    face: new THREE.MeshLambertMaterial({ map: soilTexture(1), color: 0x9c8468 }),
+    plank: new THREE.MeshLambertMaterial({ map: plankTexture() }),
+    wood: new THREE.MeshLambertMaterial({ color: 0xc9a46a }),
+    steel: new THREE.MeshLambertMaterial({ map: steelTexture() }),
+    office: new THREE.MeshLambertMaterial({ color: 0xe9e6dc }),
+    roof: new THREE.MeshLambertMaterial({ color: 0x8b949c }),
+    glass: new THREE.MeshLambertMaterial({ color: 0x8fb4cf }),
+    door: new THREE.MeshLambertMaterial({ color: 0x5b6672 }),
+    store: new THREE.MeshLambertMaterial({ map: corrugated('#2f6b4f') }),
+    shelf: new THREE.MeshLambertMaterial({ color: 0x8a8f96 }),
+    fence: new THREE.MeshLambertMaterial({ color: 0xf2f2ee }),
+    fenceBase: new THREE.MeshLambertMaterial({ color: 0x9aa0a6 }),
+    panel: new THREE.MeshLambertMaterial({ color: 0xd9d4c4 }),
+    tank: new THREE.MeshLambertMaterial({ color: 0x2f6fa8 }),
+    cone: new THREE.MeshLambertMaterial({ color: 0xe2572b }),
+    yellow: new THREE.MeshLambertMaterial({ color: 0xf2c21a }),
+  };
+  const box = (w, h, d, mat, x, y, z, cast = false) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z); m.castShadow = cast;
+    g.add(m);
+    return m;
+  };
+  // 上を向いた面（地面）。模様は4mで1回くり返す
+  const flat = (x0, x1, z0, z1, y, mat, every = 4) => {
+    const w = x1 - x0; const d = z1 - z0;
+    const geo = new THREE.PlaneGeometry(w, d);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (x0 + uv.getX(i) * w) / every, (z0 + uv.getY(i) * d) / every);
+    geo.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+    g.add(m);
+    return m;
+  };
+
+  // ---- 地面（掘削とスロープの所を抜く）----
+  const FAR = 60;
+  flat(-FAR, RAMP.x0, -FAR, FAR, 0, M.soil);
+  flat(RAMP.x0, PIT.x0, -FAR, RAMP.z0, 0, M.soil);
+  flat(RAMP.x0, PIT.x0, RAMP.z1, FAR, 0, M.soil);
+  flat(PIT.x0, PIT.x1, -FAR, PIT.z0, 0, M.soil);
+  flat(PIT.x0, PIT.x1, PIT.z1, FAR, 0, M.soil);
+  flat(PIT.x1, FAR, -FAR, FAR, 0, M.soil);
+  flat(PIT.x0, PIT.x1, PIT.z0, PIT.z1, -PIT.depth, M.pitSoil, 3);
+
+  // ---- スロープ（斜めの面と、両わきの土の壁）----
+  {
+    const len = RAMP.x1 - RAMP.x0; const wid = RAMP.z1 - RAMP.z0;
+    const v = [
+      RAMP.x0, 0, RAMP.z0, RAMP.x0, 0, RAMP.z1, RAMP.x1, -PIT.depth, RAMP.z1,
+      RAMP.x0, 0, RAMP.z0, RAMP.x1, -PIT.depth, RAMP.z1, RAMP.x1, -PIT.depth, RAMP.z0,
+    ];
+    const uv = [0, 0, 0, wid / 3, len / 3, wid / 3, 0, 0, len / 3, wid / 3, len / 3, 0];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    g.add(new THREE.Mesh(geo, M.pitSoil));
+    for (const [z, flip] of [[RAMP.z0, false], [RAMP.z1, true]]) {
+      const a = [RAMP.x0, 0, z]; const b = [RAMP.x1, 0, z]; const c = [RAMP.x1, -PIT.depth, z];
+      const tri = flip ? [...a, ...c, ...b] : [...a, ...b, ...c];
+      const side = new THREE.BufferGeometry();
+      side.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+      side.setAttribute('uv', new THREE.Float32BufferAttribute(flip ? [0, 1, 2.6, 0.2, 2.6, 1] : [0, 1, 2.6, 1, 2.6, 0.2], 2));
+      side.computeVertexNormals();
+      g.add(new THREE.Mesh(side, M.face));
+    }
+  }
+
+  // ---- 土留め壁（親杭と横矢板）----
+  const PILE_TOP = 0.35; const PILE_H = PIT.depth + PILE_TOP + 0.2;
+  const pileY = PILE_TOP - PILE_H / 2;
+  // 杭1本。dir：掘削の側を向く向き（'n'＝北の壁なので南向き、など）
+  const pile = (x, z, wall) => {
+    const along = wall === 'n' || wall === 's';     // 壁が x 方向にのびる
+    const out = wall === 'n' || wall === 'w' ? 1 : -1;   // 掘削の側（北・西の壁は ＋ の向き）
+    const f = (w, d, off) => {
+      const m = along ? box(w, PILE_H, d, M.steel, x, pileY, z + off * out, true) : box(d, PILE_H, w, M.steel, x + off * out, pileY, z, true);
+      return m;
+    };
+    f(BAY.flange, 0.016, 0.142);     // 掘削側のフランジ
+    f(0.012, 0.27, 0);               // ウェブ
+    f(BAY.flange, 0.016, -0.142);    // 地山側のフランジ
+  };
+  // 杭と杭の間の横矢板（まとめて1枚の板として描く）。y0 から上を張る
+  const lagging = (a, b, fixed, wall, y0 = -PIT.depth) => {
+    const along = wall === 'n' || wall === 's';
+    const out = wall === 'n' || wall === 'w' ? 1 : -1;
+    const len = Math.abs(b - a) - 0.02; const h = 0.12 - y0; const mid = (a + b) / 2;
+    const geo = new THREE.BoxGeometry(along ? len : 0.06, h, along ? 0.06 : len);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (len / 1.2), uv.getY(i) * (h / (BOARD_H * 4)));
+    const m = new THREE.Mesh(geo, M.plank);
+    if (along) m.position.set(mid, y0 + h / 2, fixed + 0.1 * out); else m.position.set(fixed + 0.1 * out, y0 + h / 2, mid);
+    g.add(m);
+  };
+  const STEP = 1.5;
+  const wallN = PIT.z0; const wallS = PIT.z1; const wallW = PIT.x0; const wallE = PIT.x1;   // 杭の中心。掘削側のフランジの面は、そこから0.15m内側
+  const xs = []; for (let x = PIT.x0 + 0.5; x <= PIT.x1 - 0.4; x += STEP) xs.push(x);
+  const zs = []; for (let z = PIT.z0 + 0.75; z <= PIT.z1 - 0.4; z += STEP) zs.push(z);
+  xs.forEach((x, i) => {
+    pile(x, wallN, 'n'); pile(x, wallS, 's');
+    if (i >= 1) { const plate = numberPlate(String(i)); plate.position.set(x, -0.25, wallN + 0.152); plate.userData.keep = true; g.add(plate); }
+    if (i > 0) {
+      const isBay = Math.abs(xs[i - 1] - BAY.pileA) < 0.01;
+      lagging(xs[i - 1], x, wallN, 'n', isBay ? BAY.top : -PIT.depth);
+      lagging(xs[i - 1], x, wallS, 's');
+    }
+  });
+  lagging(PIT.x0 - 0.2, xs[0], wallN, 'n'); lagging(xs[xs.length - 1], PIT.x1 + 0.2, wallN, 'n');
+  lagging(PIT.x0 - 0.2, xs[0], wallS, 's'); lagging(xs[xs.length - 1], PIT.x1 + 0.2, wallS, 's');
+  zs.forEach((z, i) => {
+    pile(wallE, z, 'e');
+    const inMouth = z > RAMP.z0 - 0.3 && z < RAMP.z1 + 0.3;
+    if (!inMouth) pile(wallW, z, 'w');
+    if (i > 0) {
+      lagging(zs[i - 1], z, wallE, 'e');
+      const a = zs[i - 1]; const b = z;
+      if (b <= RAMP.z0 + 0.01 || a >= RAMP.z1 - 0.01) lagging(a, b, wallW, 'w');
+      else { if (a < RAMP.z0 - 0.05) lagging(a, RAMP.z0, wallW, 'w'); if (b > RAMP.z1 + 0.05) lagging(RAMP.z1, b, wallW, 'w'); }
+    }
+  });
+  lagging(PIT.z0 - 0.2, zs[0], wallE, 'e'); lagging(zs[zs.length - 1], PIT.z1 + 0.2, wallE, 'e');
+  lagging(PIT.z0 - 0.2, zs[0], wallW, 'w'); lagging(zs[zs.length - 1], PIT.z1 + 0.2, wallW, 'w');
+  // 作業する杭の間：まだ矢板の入っていない所の、素掘りの面
+  {
+    const w = BAY.pileB - BAY.pileA; const h = BAY.top - BAY.bottom;
+    const geo = new THREE.PlaneGeometry(w, h);
+    const m = new THREE.Mesh(geo, M.face);
+    m.position.set((BAY.pileA + BAY.pileB) / 2, (BAY.top + BAY.bottom) / 2, BAY.wallZ - 0.1);
+    g.add(m);
+  }
+
+  // ---- 詰所 ----
+  {
+    const b = BLOCKS.find((k) => k.id === 'office');
+    const cx = (b.x0 + b.x1) / 2; const cz = (b.z0 + b.z1) / 2; const w = b.x1 - b.x0; const d = b.z1 - b.z0;
+    box(w, 2.5, d, M.office, cx, 1.25, cz, true);
+    box(w + 0.3, 0.12, d + 0.3, M.roof, cx, 2.56, cz, true);
+    box(0.9, 1.9, 0.06, M.door, cx + 1.4, 0.95, b.z1 + 0.03);
+    box(1.6, 0.9, 0.06, M.glass, cx - 0.9, 1.5, b.z1 + 0.03);
+    const sign = labelPlane('詰所', { width: 1.2, height: 0.42, bg: '#14254a', fg: '#ffffff' });
+    sign.position.set(cx - 0.9, 2.2, b.z1 + 0.04); sign.userData.keep = true; g.add(sign);
+  }
+
+  // ---- 倉庫（北側が開いたコンテナ。中に棚）----
+  {
+    const b = BLOCKS.find((k) => k.id === 'store');
+    const cx = (b.x0 + b.x1) / 2; const w = b.x1 - b.x0; const d = b.z1 - b.z0;
+    box(w, 2.4, 0.08, M.store, cx, 1.2, b.z1 - 0.04, true);
+    box(0.08, 2.4, d, M.store, b.x0 + 0.04, 1.2, (b.z0 + b.z1) / 2, true);
+    box(0.08, 2.4, d, M.store, b.x1 - 0.04, 1.2, (b.z0 + b.z1) / 2, true);
+    box(w + 0.1, 0.1, d + 0.1, M.store, cx, 2.45, (b.z0 + b.z1) / 2, true);
+    box(w - 0.2, 0.06, d - 0.2, M.shelf, cx, 0.03, (b.z0 + b.z1) / 2);
+    for (const y of [0.55, 1.1, 1.65]) box(w - 0.4, 0.05, 0.7, M.shelf, cx, y, b.z1 - 0.5);
+    for (let x = b.x0 + 0.3; x <= b.x1 - 0.25; x += (w - 0.6) / 4) box(0.06, 1.9, 0.06, M.shelf, x, 0.95, b.z1 - 0.84);
+    const sign = labelPlane('倉庫', { width: 1.2, height: 0.42, bg: '#14254a', fg: '#ffffff' });
+    sign.position.set(cx, 2.72, b.z0 + 0.02); sign.rotation.y = Math.PI; sign.userData.keep = true; g.add(sign);
+  }
+
+  // ---- 分電盤、排水先のタンク、矢板置き場 ----
+  {
+    const p = BLOCKS.find((k) => k.id === 'panel');
+    const cx = (p.x0 + p.x1) / 2; const cz = (p.z0 + p.z1) / 2;
+    box(0.06, 0.8, 0.06, M.fenceBase, cx - 0.22, 0.4, cz); box(0.06, 0.8, 0.06, M.fenceBase, cx + 0.22, 0.4, cz);
+    box(0.6, 0.8, 0.3, M.panel, cx, 1.2, cz, true);
+    const sign = labelPlane('分電盤', { width: 0.5, height: 0.16, bg: '#f2c21a', fg: '#1a1a1a' });
+    sign.position.set(cx, 1.42, cz + 0.16); sign.userData.keep = true; g.add(sign);
+    const t = BLOCKS.find((k) => k.id === 'tank');
+    box(t.x1 - t.x0, 1.2, t.z1 - t.z0, M.tank, (t.x0 + t.x1) / 2, 0.6, (t.z0 + t.z1) / 2, true);
+    const s = BLOCKS.find((k) => k.id === 'boards');
+    for (let i = 0; i < 6; i++) box(s.x1 - s.x0 - 0.1, 0.06, BOARD_H, M.wood, (s.x0 + s.x1) / 2, -PIT.depth + 0.11 + (i % 3) * 0.065, s.z0 + 0.2 + Math.floor(i / 3) * 0.3 + 0.12, true);
+    box(0.1, 0.08, s.z1 - s.z0, M.fenceBase, s.x0 + 0.3, -PIT.depth + 0.04, (s.z0 + s.z1) / 2);
+    box(0.1, 0.08, s.z1 - s.z0, M.fenceBase, s.x1 - 0.3, -PIT.depth + 0.04, (s.z0 + s.z1) / 2);
+  }
+
+  // ---- 仮囲い ----
+  {
+    const H = 2.0;
+    box(SITE.x1 - SITE.x0, H, 0.06, M.fence, 0, H / 2, SITE.z0 - 0.03); box(SITE.x1 - SITE.x0, H, 0.06, M.fence, 0, H / 2, SITE.z1 + 0.03);
+    box(0.06, H, SITE.z1 - SITE.z0, M.fence, SITE.x0 - 0.03, H / 2, 0); box(0.06, H, SITE.z1 - SITE.z0, M.fence, SITE.x1 + 0.03, H / 2, 0);
+    box(SITE.x1 - SITE.x0, 0.12, 0.12, M.fenceBase, 0, 0.06, SITE.z0 + 0.06); box(SITE.x1 - SITE.x0, 0.12, 0.12, M.fenceBase, 0, 0.06, SITE.z1 - 0.06);
+  }
+
+  // ---- 掘削のふちの手すりと、カラーコーン ----
+  {
+    const rail = (x0, z0, x1, z1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0); const along = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+      for (const y of [0.55, 1.0]) box(along ? len : 0.04, 0.04, along ? 0.04 : len, M.yellow, (x0 + x1) / 2, y, (z0 + z1) / 2);
+      const n = Math.max(1, Math.round(len / 1.8));
+      for (let i = 0; i <= n; i++) box(0.045, 1.05, 0.045, M.yellow, x0 + (x1 - x0) * i / n, 0.52, z0 + (z1 - z0) * i / n);
+    };
+    const o = 0.45;
+    rail(PIT.x0 - o, PIT.z0 - o, PIT.x1 + o, PIT.z0 - o); rail(PIT.x0 - o, PIT.z1 + o, PIT.x1 + o, PIT.z1 + o);
+    rail(PIT.x1 + o, PIT.z0 - o, PIT.x1 + o, PIT.z1 + o);
+    rail(PIT.x0 - o, PIT.z0 - o, PIT.x0 - o, RAMP.z0 - o); rail(PIT.x0 - o, RAMP.z1 + o, PIT.x0 - o, PIT.z1 + o);
+    rail(RAMP.x0, RAMP.z0 - o, PIT.x0 - o, RAMP.z0 - o); rail(RAMP.x0, RAMP.z1 + o, PIT.x0 - o, RAMP.z1 + o);
+    for (const [x, z] of [[RAMP.x0 - 0.6, RAMP.z0 - 0.5], [RAMP.x0 - 0.6, RAMP.z1 + 0.5]]) {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.6, 10), M.cone); c.position.set(x, 0.3, z); c.castShadow = true; g.add(c);
+    }
+  }
+
+  const merged = mergeStatic(g);
+  merged.userData.materials = M;
+  return merged;
+}
