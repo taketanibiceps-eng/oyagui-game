@@ -17,9 +17,10 @@ const SWING_Z = WALL + 0.5;                   // 片側だけ入れたとき、�
 // 杭のわきから、溝をのぞく視点。pile：'A'（左の杭）｜'B'（右の杭）
 export function sideCam(pile) {
   const tip = pile === 'A' ? TIP_A : TIP_B; const dir = pile === 'A' ? 1 : -1;
-  return { pos: [tip + dir * 0.95, VIEW.cy + 0.2, WALL + 0.6], look: [tip - dir * 0.03, VIEW.cy, WALL - 0.13], tip, x: tip + dir * 0.06 };
+  const mid = (BAY.top + BAY.bottom) / 2;
+  return { pos: [tip + dir * 1.1, mid + 0.22, WALL + 0.78], look: [tip - dir * 0.03, mid, WALL - 0.13], tip, x: tip + dir * 0.06 };
 }
-export const VIEW = { cx: (BAY.pileA + BAY.pileB) / 2, cy: -1.9, z: WALL, w: 2.15, h: 1.3 };   // 上に余白をとる（1枚目の矢板とくさびが、右上のボタンの下に来ないように）
+export const VIEW = { cx: (BAY.pileA + BAY.pileB) / 2, cy: -1.76, z: WALL, w: 2.15, h: 1.46 };   // 上は1次分の最下段の矢板まで、下は掘削底まで。上のボタンの列には重ねない
 
 const rowTop = (row) => BAY.top - row * BOARD_H;
 export const boardY = (row, gapAbove = 0) => rowTop(row) - BOARD_H / 2 - gapAbove;
@@ -82,6 +83,14 @@ function toolModel(id) {
     add(new THREE.CylinderGeometry(0.018, 0.02, 0.85, 8), id === 'kakeya' ? wood : lambert(0x9a6a3a), 0, 0.43, 0);
   } else if (id === 'kusabi') {
     add(new THREE.BoxGeometry(0.05, 0.14, 0.035), wood, 0, 0.07, 0);
+  } else if (id === 'tsukibo') {
+    add(new THREE.CylinderGeometry(0.025, 0.028, 0.04, 10), steel, 0, 0.02, 0);
+    add(new THREE.CylinderGeometry(0.014, 0.014, 1.26, 8), steel, 0, 0.67, 0);
+  } else if (id === 'sangi') {
+    add(new THREE.BoxGeometry(0.045, 1.2, 0.024), wood, 0, 0.6, 0);
+  } else if (id === 'kanazuchi') {
+    add(new THREE.BoxGeometry(0.095, 0.028, 0.028), steel, 0, 0, 0);
+    add(new THREE.CylinderGeometry(0.012, 0.014, 0.33, 8), wood, 0, 0.165, 0);
   } else if (id === 'suiheiki') {
     add(new THREE.BoxGeometry(0.6, 0.05, 0.022), lambert(0xc9ced4), 0, 0.025, 0);
   } else if (id === 'scale') {
@@ -118,8 +127,8 @@ export function createWorkView(soil, toolModels = new Map()) {
     let depth; let back;
     if (z.kind === 'pf') { depth = 0.012 + 0.055 * a; back = WALL - 0.004; }           // フランジの表面に張り付いた土
     else if (z.kind === 'pg') { depth = 0.04 + 0.085 * a; back = WALL - 0.1; }         // 溝に詰まった土
-    else if (z.kind === 'b') { depth = 0.05 + 0.17 * a; back = WALL - 0.1; }           // 杭ぎわに残った土
-    else { depth = 0.012 + 0.1 * a; back = WALL - 0.1; }                               // 掘削面の出っ張り
+    else if (z.kind === 'b') { depth = 0.05 + 0.3 * a; back = WALL - 0.1; }            // 杭ぎわに残った土
+    else { depth = 0.015 + 0.34 * a; back = WALL - 0.1; }                              // まだ掘っていない地山
     m.scale.z = depth;
     m.position.set(z.cx, z.cy, back + depth / 2);
   }
@@ -147,9 +156,25 @@ export function createWorkView(soil, toolModels = new Map()) {
     m.rotation.y = Math.PI / 2; m.rotation.order = 'YXZ'; m.visible = false; root.add(m); spare.push(m);
   }
 
+  // ---- 縦桟木（左右）と釘、1次分の最下段のくさび ----
+  const battenX = (side) => (side === 'left' ? TIP_A + 0.14 : TIP_B - 0.14);
+  const battenTop = BAY.top + BOARD_H * 1.6;                 // 1次分の最下段の矢板に重ねる
+  const battens = {};
+  for (const side of ['left', 'right']) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1, 0.024), lambert(0xe6cb93));
+    m.visible = false; m.castShadow = true; root.add(m); battens[side] = m;
+  }
+  const nailGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.014, 8); const nailMat = lambert(0x2f3236);
+  const nailMeshes = [];
+  const oldWedges = {};
+  for (const side of ['left', 'right']) {
+    const m = new THREE.Mesh(wedgeGeo, wood); m.castShadow = true; root.add(m); oldWedges[side] = m;
+    m.position.set(side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, BAY.top + BOARD_H * 0.55, WALL + 0.035 - 2 * 0.022);
+  }
+
   // ---- 手に持つ道具 ----
   const tools = {};
-  for (const id of ['dobera', 'kensaki', 'kaku', 'tsuruhashi', 'kakeya', 'hammer', 'kusabi', 'scale', 'suiheiki']) {
+  for (const id of ['dobera', 'kensaki', 'kaku', 'tsuruhashi', 'kakeya', 'hammer', 'kusabi', 'scale', 'suiheiki', 'tsukibo', 'sangi', 'kanazuchi']) {
     // 模型があればそれを使う（先が原点、柄は +y という決まりは同じ）。無ければ箱で組んだ仮の形
     if (toolModels.has(id)) { tools[id] = new THREE.Group(); const m = toolModels.get(id).clone(true); m.position.set(0, 0, 0); tools[id].add(m); tools[id].visible = false; }
     else tools[id] = toolModel(id);
@@ -250,6 +275,9 @@ export function createWorkView(soil, toolModels = new Map()) {
       for (const m of fixed) root.remove(m);
       fixed.length = 0;
       for (const w of wedges) w.m.visible = false;
+      for (const m of nailMeshes) root.remove(m);
+      nailMeshes.length = 0;
+      for (const side of ['left', 'right']) battens[side].visible = false;
       if (held) held.visible = false;
     },
 
@@ -271,6 +299,24 @@ export function createWorkView(soil, toolModels = new Map()) {
       w.m.position.set(x, boardY(row) + 0.02, WALL + 0.035 - state * 0.022);
     },
     wedgePoint: (row, side) => ({ x: side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, y: boardY(row) + 0.02 }),
+    // 縦桟木を当てる。row：いちばん下の矢板の段（そこまで伸ばす）
+    setBatten(side, row) {
+      const m = battens[side];
+      const bottom = BAY.top - (row + 1) * BOARD_H + 0.012;
+      m.visible = true;
+      m.scale.y = battenTop - bottom;
+      m.position.set(battenX(side), (battenTop + bottom) / 2, WALL - 0.002);
+    },
+    battenPoint: (side, y) => ({ x: battenX(side), y }),
+    lapY: BAY.top + BOARD_H * 0.5,                 // 1次分の最下段の矢板に重ねて止める高さ
+    addNail(side, y) {
+      const m = new THREE.Mesh(nailGeo, nailMat);
+      m.rotation.x = Math.PI / 2; m.position.set(battenX(side), y, WALL + 0.014);
+      root.add(m); nailMeshes.push(m);
+    },
+    // 1次分の最下段のくさび。hits：打ち直した回数（0＝浮いている、2＝締まった）
+    setOldWedge(side, hits) { oldWedges[side].position.z = WALL + 0.035 - Math.min(2, hits) * 0.022 + (hits < 2 ? 0.03 : 0); },
+    oldWedgePoint: (side) => ({ x: side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, y: BAY.top + BOARD_H * 0.55 }),
 
     update(dt) {
       for (const c of crumbs) {

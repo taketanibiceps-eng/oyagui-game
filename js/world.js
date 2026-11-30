@@ -13,7 +13,8 @@ export const HOE = { x: 15.0, z: -1.5, radius: 3.5 };                 // バッ�
 
 // 近づいて用を足す相手（立つ場所）
 export const PLACES = {
-  office: { x: -12, z: -9, level: 'ground' },     // 作業主任者
+  office: { x: -10.5, z: -6.6, level: 'ground' }, // 作業主任者（現場指示者）。朝の円陣もここ
+  car: { x: -5.5, z: -8.7, level: 'ground' },     // 車（装備と腰道具を積んである）
   store: { x: -15, z: 6.4, level: 'ground' },     // 倉庫の棚
   bench: { x: 11.5, z: 9.7, level: 'ground' },    // 矢板を切る作業台（矢板置き場のとなり）
   panel: { x: 6.5, z: 10.4, level: 'ground' },    // 分電盤
@@ -24,7 +25,10 @@ export const PLACES = {
 // 通れない物
 export const BLOCKS = [
   { id: 'office', level: 'ground', x0: -18, x1: -13, z0: -13, z1: -10 },
-  { id: 'foreman', level: 'ground', x0: -12.3, x1: -11.7, z0: -9.9, z1: -9.3 },
+  { id: 'foreman', level: 'ground', x0: -10.8, x1: -10.2, z0: -8.0, z1: -7.4 },
+  { id: 'crew1', level: 'ground', x0: -12.3, x1: -11.7, z0: -6.5, z1: -5.9 },
+  { id: 'crew2', level: 'ground', x0: -9.6, x1: -9.0, z0: -7.7, z1: -7.1 },
+  { id: 'car', level: 'ground', x0: -7.6, x1: -3.4, z0: -11.4, z1: -9.6 },
   { id: 'store', level: 'ground', x0: -18, x1: -12, z0: 7, z1: 9.4 },
   { id: 'panel', level: 'ground', x0: 6.2, x1: 6.8, z0: 10.9, z1: 11.3 },
   { id: 'tank', level: 'ground', x0: 0, x1: 2.4, z0: 8, z1: 9.5 },

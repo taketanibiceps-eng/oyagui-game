@@ -19,7 +19,7 @@ export const STATES = [
 
 export const BOARDS_TOTAL = 3;
 
-export const MISTAKES = ['swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand', 'ironHammer', 'notLevel', 'noWedge', 'noCheck'];
+export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'notLevel', 'noWedge', 'looseOld', 'noBatten', 'noCheck'];
 // 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場
 export const BAD_ENDS = ['fall', 'expelled'];
 
@@ -32,6 +32,10 @@ const NEEDS = {
   wedge: ['kusabi'],
   fill: ['kensaki', 'kaku'],
   level: ['suiheiki'],
+  tamp: ['tsukibo'],
+  batten: ['sangi'],
+  nail: ['kanazuchi'],
+  nails: ['kugi'],
   saw: ['marunoko'],
   clamp: ['clamp'],
   goggles: ['megane'],
@@ -41,7 +45,8 @@ const NEEDS = {
 
 // ctx：has(id)＝その道具を持っているか、grooveBlocked(row)＝その段の溝に土が残っているか、
 //      fits()＝切った矢板の長さの合い（'ok'|'short'|'long'）、wedges()＝叩き込んだくさびの数、
-//      checked()＝仕上がりを4か所とも見たか
+//      checked()＝仕上がりを4か所とも見たか、nailed()＝今の矢板を桟木に釘止めしたか、
+//      faceBlocked(row)＝その段をまだ掘っていないか
 export function createFlow(ctx) {
   const flow = {
     state: 'intro',
@@ -49,6 +54,7 @@ export function createFlow(ctx) {
     board: null,        // 選んだ矢板
     carrying: false,
     bad: null,          // 悪い結末で終わったとき、その種類
+    declared: false,    // 朝の円陣で、丸のこの特別教育を持っていると申告したか
     mistakes: 0,
     mistakeLog: [],
     get row() { return flow.boardsDone; },
@@ -73,6 +79,7 @@ export function createFlow(ctx) {
         return to('result');
       }
       if (event === 'start') return s === 'intro' ? to('s1_brief') : no();
+      if (event === 'declare') { if (s !== 's1_brief') return no(); flow.declared = true; return { ok: true }; }
       if (event === 'brief') {
         if (!live) return no();
         return s === 's1_brief' ? to('s2_prep') : { ok: true };
@@ -99,6 +106,7 @@ export function createFlow(ctx) {
       if (event === 'arrive') { if (s !== 's5_carry' || !flow.carrying) return no(); flow.carrying = false; return to('s6_insert'); }
       if (event === 'insert:start') {
         if (s !== 's6_insert') return no();
+        if (ctx.faceBlocked(flow.row)) return { ok: false, note: 'faceBlocked' };      // その段をまだ掘っていない
         return ctx.grooveBlocked(flow.row) ? { ok: false, note: 'grooveBlocked' } : { ok: true };
       }
       if (event === 'unlevel') {             // 上の矢板が傾いていて、最後の矢板が入らない：全部入れ直し
@@ -111,6 +119,7 @@ export function createFlow(ctx) {
       if (event === 'next') {
         if (s !== 's8_back') return no();
         if (ctx.wedges() < 2) return mistake('noWedge');
+        if (!ctx.nailed()) return mistake('noBatten');       // 桟木に釘止めしていない
         flow.boardsDone += 1;
         return to(flow.boardsDone >= BOARDS_TOTAL ? 's9_check' : 's6_insert');
       }

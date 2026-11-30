@@ -52,7 +52,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
   let toastTimer = 0;
   const liveBubbles = new Set();
   const markNodes = new Map();
-  let storeButtons = null; let storeHeld = null;
+  let storeButtons = null; let storeHeld = null; let storeLabel = STORE.held;
 
   function button(label, kind, handler) {
     const b = el('button', 'btn btn-' + kind, label);
@@ -222,6 +222,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
     showStore(items, held, icons = new Map(), opts = {}) {
       const prefix = opts.prefix || 'store';
       panel = prefix;
+      storeLabel = opts.held || STORE.held;
       const grid = el('div', 'store-grid');
       storeButtons = new Map();
       for (const it of items) {
@@ -244,7 +245,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
       if (!storeButtons) return;
       for (const [id, b] of storeButtons) b.classList.toggle('is-on', held.includes(id));
       const names = held.map((id) => (items.find((t) => t.id === id) || { name: id }).name);
-      storeHeld.textContent = STORE.held + '：' + (names.length ? names.join('・') : STORE.none);
+      storeHeld.textContent = storeLabel + '：' + (names.length ? names.join('・') : STORE.none);
     },
 
     showResult({ rank, lines }) {

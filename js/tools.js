@@ -9,14 +9,15 @@ export const TOOLS = [
   { id: 'tsuruhashi', name: 'つるはし' },
   { id: 'dobera', name: 'どべら' },
   { id: 'bar', name: 'バール' },
+  { id: 'tsukibo', name: '突き棒' },
   // 叩く・留める
   { id: 'kakeya', name: '掛矢' },
   { id: 'hammer', name: '大ハンマー' },
   { id: 'kusabi', name: 'くさび' },
+  { id: 'kugi', name: '釘' },
+  { id: 'sangi', name: '桟木' },
   { id: 'harigane', name: '針金' },
   // 測る
-  { id: 'scale', name: 'スケール' },
-  { id: 'suiheiki', name: '水平器' },
   { id: 'level', name: 'レベル' },
   { id: 'laser', name: '回転レーザー' },
   { id: 'receiver', name: '受光器' },
@@ -31,13 +32,12 @@ export const TOOLS = [
   // 切る・その他
   { id: 'marunoko', name: '丸のこ' },
   { id: 'clamp', name: 'クランプ' },
-  { id: 'megane', name: '保護メガネ' },
   { id: 'kyatatsu', name: '脚立' },
 ];
 
 export const JOB_TOOLS = {
   job1: {
-    need: ['kensaki', 'dobera', 'kakeya', 'kusabi', 'scale', 'suiheiki', 'marunoko', 'clamp', 'megane', 'drum', 'cord'],
+    need: ['kensaki', 'dobera', 'kakeya', 'kusabi', 'tsukibo', 'sangi', 'kugi', 'marunoko', 'clamp', 'drum', 'cord'],
     ok: ['kaku', 'tsuruhashi'],
     forbidden: ['hammer', 'drumBad'],
   },
@@ -74,4 +74,33 @@ export function createInventory() {
   };
 }
 
-export const toolName = (id) => (TOOLS.find((t) => t.id === id) || { name: id }).name;
+// 車に積んである装備と腰道具（身に着ける物。持って歩ける数には入れない）
+export const GEAR = [
+  // 腰道具
+  { id: 'kanazuchi', name: 'ハンマー' },
+  { id: 'scale', name: 'スケール' },
+  { id: 'suiheiki', name: '水平器' },
+  { id: 'cutter', name: 'カッター' },
+  { id: 'driver', name: 'ドライバー' },
+  { id: 'pliers', name: 'ペンチ' },
+  { id: 'ratchet', name: 'ラチェット' },
+  // 足・目・手
+  { id: 'nagagutsu', name: '安全長靴' },
+  { id: 'nagagutsu2', name: '長靴（先芯なし）' },
+  { id: 'sneaker', name: 'スニーカー' },
+  { id: 'megane', name: '保護メガネ' },
+  { id: 'sunglass', name: 'サングラス' },
+  { id: 'tebukuro', name: '切創手袋' },
+  { id: 'gunte', name: '軍手' },
+  { id: 'gomute', name: 'ゴム手袋' },
+];
+export const GEAR_NEED = ['kanazuchi', 'scale', 'suiheiki', 'nagagutsu', 'megane', 'tebukuro'];
+
+// 身に着けた物の判定。違う物は1つにつき5秒足す（減点）
+export function judgeGear(ids) {
+  const missing = GEAR_NEED.filter((id) => !ids.includes(id));
+  const wrong = ids.filter((id) => !GEAR_NEED.includes(id));
+  return { missing, wrong, penaltySeconds: wrong.length * EXTRA_SECONDS };
+}
+
+export const toolName = (id) => (TOOLS.find((t) => t.id === id) || GEAR.find((t) => t.id === id) || { name: id }).name;

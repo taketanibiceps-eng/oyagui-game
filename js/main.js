@@ -5,11 +5,11 @@ import * as T from './text.js';
 import { createFlow, BOARDS_TOTAL } from './flow.js';
 import { PLACES, HOE, PIT, RAMP, BLOCKS, REACH, groundY, surfaceY, zoneOf, inSwing, nearest } from './world.js';
 import { createWalker } from './walk.js';
-import { TOOLS, CARRY_MAX, createInventory, judge, toolName } from './tools.js';
+import { TOOLS, GEAR, CARRY_MAX, createInventory, judge, judgeGear, toolName } from './tools.js';
 import { BAY, createSoil, rectOf, pileId } from './soil.js';
 import { gapFor, fits, createBoardFit, boardQuality, KAKARI_OK, KAKARI_MIN, BOARD_H, LEVEL_FAIL } from './board.js';
 import { createCut } from './cut.js';
-import { finish1, score, formatTime, MISTAKE_SECONDS } from './score.js';
+import { finish1, score, formatTime, MISTAKE_SECONDS, EXTRA_SECONDS } from './score.js';
 import { createScene, webglAvailable } from './scene.js';
 import { buildSite } from './site.js';
 import { makePerson, makeHoe } from './actors.js';
@@ -23,9 +23,17 @@ import { createSound } from './sound.js';
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
 
-const WORK_TOOLS = ['kensaki', 'kaku', 'tsuruhashi', 'dobera', 'scale', 'suiheiki', 'kakeya', 'hammer', 'kusabi'];
+const WORK_TOOLS = ['kensaki', 'kaku', 'tsuruhashi', 'dobera', 'scale', 'suiheiki', 'kakeya', 'hammer', 'kusabi', 'tsukibo', 'sangi', 'kanazuchi'];
 const SHOVELS = ['kensaki', 'kaku', 'tsuruhashi'];   // 画面を押した回数だけ掘る道具
-const START = { x: -9, z: -6, yaw: -Math.PI / 4 };
+// 朝の円陣（ツールボックスミーティング）の立ち位置。自分は南側で、現場指示者と向かい合う
+const START = { x: -10.5, z: -4.7, yaw: 0 };
+const CIRCLE = {
+  foreman: { x: -10.5, z: -7.7, facing: Math.PI },
+  partner: { x: -9.0, z: -5.6, facing: -Math.PI / 2 },
+  crew1: { x: -12.0, z: -6.2, facing: Math.PI / 2 },
+  crew2: { x: -9.3, z: -7.4, facing: -Math.PI * 0.75 },
+};
+const PARTNER_PATH = [{ x: -3.5, z: 3.6 }, { x: 9.8, z: 10.7 }];   // 円陣のあと、作業台のそばへ（のり面をよけて歩く）
 const PARTNER_HOME = { x: 9.8, z: 10.7 };        // 相番者は、作業台のそばで待っている
 const PANEL_SPOT = { x: 6.9, z: 10.5 };          // 分電盤の前
 const PARTNER_HOLD = { x: 10.42, z: -6.38 };     // 矢板を持っている位置（画面に入る所）
@@ -52,10 +60,12 @@ async function boot() {
   }
   const params = new URLSearchParams(location.search);
   const seed = Number(params.get('seed')) || (1 + Math.floor(Math.random() * 9));
+  const fast = params.has('fast');                // 確認用：円陣の会話を速く進める
   const soil = createSoil(seed);
   const gap = gapFor(seed);
-  const inventory = createInventory();          // いま持って歩いている道具
+  const inventory = createInventory();          // いま持って歩いている道具（倉庫の物）
   const stash = { bench: [], bay: [] };         // 作業場所に置いてある道具
+  const worn = [];                              // 身に着けている装備と腰道具（車の物）
   const done = [];                 // はめ終わった矢板 {result}
   const checks = new Set();
   let fit = null;                  // いま扱っている矢板
@@ -63,12 +73,16 @@ async function boot() {
   let cutLength = 0;               // 切り終えた矢板の長さ
   let boardLength = 0;
   let powered = false;             // 電工ドラムが分電盤につながっているか
-  let mode = 'walk';               // 'walk'｜'work'（杭の間）｜'cut'（作業台）
+  let mode = 'walk';               // 'tbm'（朝の円陣）｜'walk'｜'work'（杭の間）｜'cut'（作業台）
   const walker = createWalker(START);
+  // 縦桟木（左右に当てたか）、1次分の最下段への釘止め、1次分の緩んだくさび
+  const battens = { left: false, right: false };
+  const lap = { left: false, right: false };
+  const old = { side: seed % 2 ? 'left' : 'right', hits: 0 };
 
-  // 相番者（相方）。task：頼まれて分電盤へ行っている間の段取り
-  const mate = { x: PARTNER_HOME.x, z: PARTNER_HOME.z, tx: PARTNER_HOME.x, tz: PARTNER_HOME.z, facing: Math.PI, walked: 0, follow: false, task: null, timer: 0 };
-  const mateClose = () => !mate.follow && !mate.task && zoneOf(walker.pos.x, walker.pos.z) === 'ground' && surfaceY(mate.x, mate.z) === 0 && Math.hypot(walker.pos.x - mate.x, walker.pos.z - mate.z) < REACH;
+  // 相番者（相方）。path：歩いて行く先の並び。task：頼まれて分電盤へ行っている間の段取り
+  const mate = { x: CIRCLE.partner.x, z: CIRCLE.partner.z, tx: CIRCLE.partner.x, tz: CIRCLE.partner.z, facing: CIRCLE.partner.facing, walked: 0, follow: false, task: null, timer: 0, path: [] };
+  const mateClose = () => !mate.follow && !mate.task && mate.path.length === 0 && zoneOf(walker.pos.x, walker.pos.z) === 'ground' && surfaceY(mate.x, mate.z) === 0 && Math.hypot(walker.pos.x - mate.x, walker.pos.z - mate.z) < REACH;
   // いまいる作業場所（そこに置いてある道具が使える）
   function placeNow() {
     if (mode === 'cut') return 'bench';
@@ -77,18 +91,21 @@ async function boot() {
     if (near && (near.id === 'bench' || near.id === 'bay')) return near.id;
     return mateClose() ? 'bench' : null;
   }
-  // その道具が手元にあるか（持っている、または、いまいる作業場所に置いてある）
-  const hasTool = (id) => { const p = placeNow(); return inventory.has(id) || (!!p && stash[p].includes(id)); };
+  // その道具が手元にあるか（身に着けている、持っている、または、いまいる作業場所に置いてある）
+  const hasTool = (id) => { const p = placeNow(); return worn.includes(id) || inventory.has(id) || (!!p && stash[p].includes(id)); };
   const allTaken = () => [...new Set([...inventory.list(), ...stash.bench, ...stash.bay])];
   const heavy = () => inventory.list().length > CARRY_MAX;
 
   const flow = createFlow({
     has: hasTool,
     grooveBlocked: (row) => soil.grooveBlocked(row),
+    faceBlocked: (row) => soil.faceBlocked(row),
     fits: () => fits(cutLength, gap),
     wedges: () => (fit ? fit.wedges() : 0),
+    nailed: () => !!fit && fit.nailed() && (flow.row > 0 || (lap.left && lap.right)),
     checked: () => checks.size === T.CHECKS.length,
   });
+  soil.setLimit(2);                               // はじめは、矢板1枚分（2段）だけ掘ってよい
   const scene = createScene(canvas);
   scene.add(buildSite());
   // 模型（作業員・バックホウ・道具）。読めなかった物は、箱で組んだ仮の形を使う
@@ -100,13 +117,17 @@ async function boot() {
   const player = person({}, { vest: 0xf2c21a });
   const foreman = person({ vest: 0x2fa35c, helmet: 0xf4f4f0, wear: 0x2f3a4a }, { vest: 0x1e8e4e, wear: 0x2f3a4a, armband: 0xc0392b });
   const partner = person({ vest: 0xf28c28 }, { vest: 0xf28c28 });
+  const crew = [person({ vest: 0xe4e81c, wear: 0x4a4f3c }, { vest: 0xe4e81c }), person({ vest: 0xe4e81c, wear: 0x5a4636 }, { vest: 0xe4e81c })];
   const hoe = models.hoe ? hoeFromModel(models.hoe) : makeHoe();
   hoe.root.position.set(HOE.x, -PIT.depth, HOE.z);
-  foreman.place(PLACES.office.x, 0, PLACES.office.z - 0.6, Math.PI);
-  scene.add(player.root, foreman.root, partner.root, hoe.root);
+  foreman.place(CIRCLE.foreman.x, 0, CIRCLE.foreman.z, CIRCLE.foreman.facing);
+  crew[0].place(CIRCLE.crew1.x, 0, CIRCLE.crew1.z, CIRCLE.crew1.facing);
+  crew[1].place(CIRCLE.crew2.x, 0, CIRCLE.crew2.z, CIRCLE.crew2.facing);
+  scene.add(player.root, foreman.root, partner.root, crew[0].root, crew[1].root, hoe.root);
   const view = createWorkView(soil, models.tools);
   const cutView = createCutView(models.tools);
   scene.add(view.root, cutView.root);
+  view.setOldWedge(old.side, 0);
   const storeBox = BLOCKS.find((b) => b.id === 'store');
   scene.add(stockStore(models.tools, { x0: storeBox.x0, x1: storeBox.x1, z0: storeBox.z0, z1: storeBox.z1 }));
   const icons = toolIcons(models.iconTools);
@@ -123,6 +144,8 @@ async function boot() {
   let timing = false;
   let underFace = 0;               // 素掘りの面の前にいた時間
   let busy = false;                // 文を出して止めている・切り替えの途中
+  let tbmAsk = false;              // 円陣で、丸のこの資格を聞かれている所
+  let gearWarned = false;          // 装備が足りないまま作業を始めようとして、止められたか
   let lastSafe = { ...walker.pos };     // 旋回範囲の外にいた、最後の場所
   let lastOff = { ...walker.pos };      // のり面の外にいた、最後の場所
   let lastResult = null;
@@ -138,7 +161,7 @@ async function boot() {
   function screenPos(who) {
     const rect = canvas.getBoundingClientRect();
     if (who === 'player') {
-      if (mode !== 'walk') return { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.9 };
+      if (mode === 'work' || mode === 'cut') return { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.9 };
       return scene.screenOf(walker.pos.x, groundY(walker.pos.x, walker.pos.z) + 2.05, walker.pos.z);
     }
     if (who === 'foreman') return scene.screenOf(foreman.root.position.x, 2.05, foreman.root.position.z);
@@ -168,7 +191,47 @@ async function boot() {
     ui.showBad(T.BAD[kind]);
   }
 
+  // ---- 朝の円陣（ツールボックスミーティング）：有資格者の確認 → 自己申告 → 作業指示 ----
+  const beat = (ms) => wait(fast ? 40 : ms);
+  const say = async (who, text, ms) => { ui.bubble(who, text, fast ? 200 : ms); await beat(ms + 300); };
+  async function tbm() {
+    busy = true;
+    await beat(500);
+    await say('foreman', T.TBM.open, 2400);
+    await say('foreman', T.TBM.askPower, 2200);
+    partner.setPose('raise');
+    await say('partner', T.TBM.yes, 1600);
+    partner.setPose(null);
+    await say('foreman', T.TBM.givePower, 2000);
+    ui.bubble('foreman', T.TBM.askSaw, fast ? 200 : 3000);
+    await beat(900);
+    busy = false; tbmAsk = true;
+    refresh();
+  }
+  async function afterDeclare() {
+    flow.send('declare');
+    busy = true; refresh();
+    player.setPose('raise');
+    await say('player', T.TBM.yes, 1500);
+    player.setPose(null);
+    await say('foreman', T.TBM.giveSaw, 2000);
+    flow.send('brief'); timing = true; sound.play('ack');
+    await ui.showOrder();
+    busy = false; mode = 'walk'; input.setMode('walk');
+    mate.path = PARTNER_PATH.map((p) => ({ ...p }));       // 相番者は、作業台のそばへ歩いて行く
+    refresh();
+  }
+
+  // 安全長靴と切創手袋を着けていないと、作業を始められない（1回は間違いとして止める）
+  function gearReady() {
+    if (worn.includes('nagagutsu') && worn.includes('tebukuro')) return true;
+    if (gearWarned) return true;
+    gearWarned = true;
+    wrong('noGear');
+    return false;
+  }
   function enterWork() {
+    if (!gearReady()) return;
     mode = 'work'; viewSide = null; hand = hand && hasTool(hand) ? hand : null;
     input.setMode('work'); scene.cut();
     player.root.visible = false;
@@ -176,6 +239,7 @@ async function boot() {
     refresh();
   }
   function enterCut() {
+    if (!gearReady()) return;
     mode = 'cut'; cutDrag = null;
     input.setMode('work'); scene.cut();
     player.root.visible = false;
@@ -194,10 +258,12 @@ async function boot() {
     const qualities = done.map((d) => boardQuality(d.result));
     const leftover = finish1({ soil: left, boards: qualities });
     const j = judge('job1', allTaken());
-    const s = score({ leftover, seconds: elapsed, mistakes: flow.mistakes, extraTools: j.extra.length });
+    const g = judgeGear(worn);
+    const s = score({ leftover, seconds: elapsed, mistakes: flow.mistakes, extraTools: j.extra.length + g.wrong.length });
     const lines = [T.RESULT.time(formatTime(elapsed))];
-    lines.push(flow.mistakes || j.extra.length ? T.RESULT.penalty(flow.mistakes, j.extra.length, s.penaltySeconds) : T.RESULT.noPenalty);
+    lines.push(flow.mistakes || j.extra.length ? T.RESULT.penalty(flow.mistakes, j.extra.length, flow.mistakes * MISTAKE_SECONDS + j.extra.length * EXTRA_SECONDS) : T.RESULT.noPenalty);
     if (j.extra.length) lines.push(T.RESULT.extra(j.extra.map(toolName)));
+    if (g.wrong.length) lines.push(T.RESULT.gear(g.wrong.map(toolName), g.penaltySeconds));
     lines.push(T.RESULT.steel(Math.round((0.7 * left.pile + 0.3 * left.base) * 100)));
     lines.push(T.RESULT.face(Math.round(left.face * 100)));
     done.forEach((d, i) => {
@@ -209,7 +275,7 @@ async function boot() {
       lines.push(T.RESULT.board(i + 1, bad.length ? bad : [T.RESULT.boardGood]));
     });
     lines.push(T.RESULT.under(formatTime(underFace)));
-    lastResult = { ...s, lines, extra: j.extra, soil: left, qualities };
+    lastResult = { ...s, lines, extra: j.extra, wrongGear: g.wrong, soil: left, qualities };
     sound.play('result', s.rank);
     ui.showResult({ rank: s.rank, lines });
   }
@@ -224,16 +290,26 @@ async function boot() {
   }
   // 作業場所で、道具を「置く・持つ」板に出す並び
   const stashItems = (place) => TOOLS.filter((t) => inventory.has(t.id) || stash[place].includes(t.id));
+  // 縦桟木を、いま扱っている矢板の段まで伸ばして見せる
+  function syncBattens() { for (const side of ['left', 'right']) if (battens[side]) view.setBatten(side, Math.min(BOARDS_TOTAL - 1, flow.row)); }
 
   async function act(event) {
-    if (event === 'start') { sound.unlock(); flow.send('start'); input.setMode('walk'); refresh(); return; }
+    if (event === 'start') {
+      sound.unlock(); flow.send('start');
+      mode = 'tbm'; input.setMode('off');
+      refresh();
+      tbm();
+      return;
+    }
     if (event === 'retry') { location.reload(); return; }
     sound.unlock();
     if (busy) return;
+    if (event === 'tbm:declare') { if (!tbmAsk) return; tbmAsk = false; await afterDeclare(); return; }
+    if (event === 'tbm:silent') { if (!tbmAsk) return; tbmAsk = false; await wrong('noDeclare'); await afterDeclare(); return; }
     if (event === 'help') { ui.showHelp(T.helpFor(flow.state, {})); return; }
     if (event === 'sound') { sound.setMuted(!sound.muted); ui.setSound(!sound.muted); return; }
     if (event === 'order') { ui.showOrder(); return; }
-    if (event === 'bag') { ui.showBag(inventory.list().map((id) => ({ id, name: toolName(id) })), icons); return; }
+    if (event === 'bag') { ui.showBag([...worn, ...inventory.list()].map((id) => ({ id, name: toolName(id) })), icons); return; }
     if (event.startsWith('hand:')) { const id = event.slice(5); hand = id === 'none' ? null : id; sound.play('click'); refresh(); return; }
     if (event.startsWith('store:toggle:')) {
       inventory.toggle(event.slice(13)); sound.play('click');
@@ -241,7 +317,20 @@ async function boot() {
       ui.updateStore(inventory.list(), TOOLS);
       return;
     }
-    if (event === 'store:done' || event === 'stash:done') { refresh(); return; }
+    if (event === 'store:done' || event === 'stash:done' || event === 'gear:done') { refresh(); return; }
+    // 車：装備と腰道具を身に着ける
+    if (event === 'near:car') {
+      ui.showStore(GEAR, worn, new Map(), { prefix: 'gear', title: T.GEARS.title, hint: T.GEARS.hint, done: T.GEARS.done, held: T.GEARS.worn });
+      return;
+    }
+    if (event.startsWith('gear:toggle:')) {
+      const id = event.slice(12);
+      if (worn.includes(id)) worn.splice(worn.indexOf(id), 1); else worn.push(id);
+      sound.play('click');
+      if (hand && !hasTool(hand)) hand = null;
+      ui.updateStore(worn, GEAR);
+      return;
+    }
     // 作業場所に道具を置く・そこから持つ
     if (event === 'stash') {
       const place = placeNow();
@@ -259,12 +348,6 @@ async function boot() {
       return;
     }
     if (event === 'near:office') {
-      if (flow.state === 's1_brief') {
-        flow.send('brief'); timing = true; sound.play('ack');
-        busy = true; await ui.showOrder(); busy = false;
-        refresh();
-        return;
-      }
       const r = flow.send('report');
       if (r.note) { note(r.note); return; }
       if (r.mistake) { await mistake(r.mistake); return; }
@@ -285,7 +368,7 @@ async function boot() {
       await wrong('noLicense');
       return;
     }
-    // 相番者に、分電盤への接続を頼む
+    // 相番者（低圧電気取扱の特別教育を持っている）に、分電盤への接続を頼む
     if (event === 'askPower') {
       if (powered || mate.task) { note('alreadyPowered'); return; }
       if (!hasTool('drum')) {
@@ -299,7 +382,6 @@ async function boot() {
       return;
     }
     if (event === 'near:bench') {
-      if (flow.state === 's1_brief') { note('needBrief'); return; }
       if (flow.state === 's2_prep') { note('measureFirst'); return; }
       if (flow.state === 's4_cut') enterCut();
       return;
@@ -308,12 +390,12 @@ async function boot() {
     if (event === 'carry:take') {
       if (!flow.send('carry:take').ok) return;
       ui.bubble('player', T.SPEECH.take); sound.play('whistle');
-      mate.follow = true; player.setPose('carry'); carried.visible = true;
+      mate.follow = true; mate.path = []; player.setPose('carry'); carried.visible = true;
       setTimeout(() => ui.bubble('partner', T.SPEECH.takeOk), 600);
       refresh();
       return;
     }
-    if (event === 'near:bay') { if (flow.state === 's1_brief') { note('needBrief'); return; } enterWork(); return; }
+    if (event === 'near:bay') { enterWork(); return; }
     if (event === 'leave') { exitWork(); return; }
     if (event === 'view:front') { viewSide = null; refresh(); return; }
 
@@ -356,6 +438,7 @@ async function boot() {
       if (flow.row === BOARDS_TOTAL - 1 && done.some((d) => Math.abs(d.result.tilt) > LEVEL_FAIL)) {
         flow.send('unlevel');
         done.length = 0; view.clearBoards(); fit = null; hands = null;
+        battens.left = false; battens.right = false; lap.left = false; lap.right = false;
         await mistake('notLevel');
         return;
       }
@@ -364,6 +447,7 @@ async function boot() {
       fit = createBoardFit({ gap, length: boardLength, bump: soil.rowBump(flow.row), lean: (seed + flow.row) % 2 ? 1 : -1 });
       soil.lockRows((flow.row + 1) * 2);
       hand = null; viewSide = null; view.showSpare(BOARDS_TOTAL - flow.boardsDone - 1);
+      syncBattens();
       refresh();
       return;
     }
@@ -402,6 +486,7 @@ async function boot() {
       view.fixBoard(row, boardLength, fit.offset, res.gapAbove, res.tilt);
       view.setHands(row, boardLength, 0, null);
       fit = null; hand = null; sound.play('ack');
+      soil.setLimit((flow.boardsDone + 1) * 2);          // 次の1枚分を掘ってよい
       refresh();
       return;
     }
@@ -427,7 +512,10 @@ async function boot() {
   // 矢板をはめる途中の、今やる操作（手順の帯に出す）
   function phaseLabel() {
     const s = flow.state;
-    if (s === 's6_insert') return fit ? T.PHASE_LABEL[fit.phase] : T.PHASE_LABEL.wait;
+    if (s === 's6_insert') {
+      if (fit) return T.PHASE_LABEL[fit.phase];
+      return soil.faceBlocked(flow.row) || soil.grooveBlocked(flow.row) ? T.STEP_LABEL_WORK.s6_insert : T.PHASE_LABEL.wait;
+    }
     if (s === 's7_hammer' && fit) return Math.max(fit.gaps().left, fit.gaps().right) > 0.031 ? T.PHASE_LABEL.lift : T.PHASE_LABEL.strike;
     return null;
   }
@@ -442,19 +530,22 @@ async function boot() {
     ui.setChip(live && ['s6_insert', 's7_hammer', 's8_back', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
     const buttons = [];
     let panel = null;
-    if (live && mode === 'walk') {
+    if (live && mode === 'tbm') {
+      if (tbmAsk) buttons.push({ event: 'tbm:declare', label: T.BUTTON.declare, kind: 'signal' }, { event: 'tbm:silent', label: T.BUTTON.silent });
+    } else if (live && mode === 'walk') {
       const near = nearest(walker.pos);
       const place = placeNow();
       const canStash = !!place && (inventory.list().length > 0 || stash[place].length > 0);
-      if (mateClose() && !powered && s !== 's1_brief') buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
-      else if (near && near.id === 'office') buttons.push({ event: 'near:office', label: s === 's1_brief' ? T.BUTTON.office : T.BUTTON.report });
+      if (mateClose() && !powered) buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
+      else if (near && near.id === 'office') buttons.push({ event: 'near:office', label: T.BUTTON.report });
+      else if (near && near.id === 'car') buttons.push({ event: 'near:car', label: T.BUTTON.car });
       else if (near && near.id === 'store') buttons.push({ event: 'near:store', label: T.BUTTON.store });
-      else if (near && near.id === 'panel' && s !== 's1_brief') buttons.push({ event: 'near:panel', label: T.BUTTON.panel });
+      else if (near && near.id === 'panel') buttons.push({ event: 'near:panel', label: T.BUTTON.panel });
       else if (near && near.id === 'bench') {
         if (s === 's5_carry' && !flow.carrying) buttons.push({ event: 'carry:take', label: T.BUTTON.take, kind: 'signal' });
         else if (s === 's2_prep' || s === 's4_cut') buttons.push({ event: 'near:bench', label: T.BUTTON.bench });
       } else if (near && near.id === 'bay' && !flow.carrying) buttons.push({ event: 'near:bay', label: T.BUTTON.bay });
-      if (canStash && s !== 's1_brief' && !flow.carrying) buttons.push({ event: 'stash', label: T.BUTTON.stash });
+      if (canStash && !flow.carrying) buttons.push({ event: 'stash', label: T.BUTTON.stash });
     } else if (live && mode === 'work') {
       if (viewSide) buttons.push({ event: 'view:front', label: T.BUTTON.front, kind: 'signal' });
       if (s === 's6_insert' && !fit) buttons.push({ event: 'insert:begin', label: T.BUTTON.bringBoard, kind: 'signal' });
@@ -483,23 +574,36 @@ async function boot() {
     ui.setHand({ visible: live && mode === 'work', items: WORK_TOOLS.filter((id) => hasTool(id)).map((id) => ({ id, label: T.HAND_LABEL[id] })), current: hand });
   }
 
+  // 指の位置（画面の y）→ 道具の先の位置。ふだんは画面の高さの15%だけ上。画面の下の端に近いほど、上げ幅を減らす
+  function fingerToAim(y, rect) {
+    const off = rect.height * AIM_UP;
+    return y - off * Math.min(1, Math.max(0, (rect.bottom - y) / off));
+  }
+  // その逆（確認の台本で使う）：道具の先を当てたい位置 → 指を置く位置
+  function aimToFinger(y, rect) {
+    const off = rect.height * AIM_UP;
+    return y <= rect.bottom - 2 * off ? y + off : (y + rect.bottom) / 2;
+  }
+
   // ---- 作業の画面（杭の間）：指の動きを、道具と矢板の動きに直す ----
   function handleWork(w, dt) {
     const rect = canvas.getBoundingClientRect();
     const s = flow.state;
     const { TIP_A, TIP_B, MID, WALL, HOLD_Z } = view.constants;
+    const aimY = (y) => fingerToAim(y, rect);
     const row = flow.row;
     scraping = false;
     let toolPoint = null;
 
-    // 溝をのぞく視点：どべらで、溝の土をそぎ落とす
+    // 溝をのぞく視点：どべらで、フランジの裏（溝）の土を欠き取る
     if (viewSide) {
       const cam = sideCam(viewSide);
-      const p = w.down && scene.settled() ? scene.sidePoint(w.x, w.y - rect.height * AIM_UP, cam.tip) : null;
+      const p = w.down && scene.settled() ? scene.sidePoint(w.x, aimY(w.y), cam.tip) : null;
       if (hand === 'dobera' && p && p.z > WALL - 0.45 && p.z < WALL + 0.3 && p.y > BAY.bottom - 0.05 && p.y < BAY.top + 0.05) {
         const r = soil.use('dobera', cam.x, p.y, dt);
         toolPoint = { x: cam.tip, y: p.y, z: WALL - 0.12 };
         if (r.moved > 0) { scraping = true; view.crumble(cam.tip, p.y, r.moved); }
+        else if (r.over && w.pressed) wrong('overDig');
       } else if (w.tapped && hand !== 'dobera') lack('scrape');
       view.setTool(hand, toolPoint, scraping, dt);
       view.setTape(null);
@@ -508,13 +612,14 @@ async function boot() {
 
     let strokeUsed = false;      // この押しを、矢板のほうで使った
     const shovel = SHOVELS.includes(hand);
-    const aim = w.down ? scene.wallPoint(w.x, w.y - rect.height * AIM_UP, WALL) : null;
+    const aim = w.down ? scene.wallPoint(w.x, aimY(w.y), WALL) : null;
     const pressed = w.pressed ? scene.wallPoint(w.pressed.x, w.pressed.y, WALL) : null;
+    const tapped = w.tapped ? scene.wallPoint(w.tapped.x, w.tapped.y, WALL) : null;
     const perPx = (() => { const a = scene.wallPoint(rect.left + rect.width / 2, rect.top + rect.height / 2, WALL); const b = scene.wallPoint(rect.left + rect.width / 2 + 100, rect.top + rect.height / 2, WALL); return a && b ? (b.x - a.x) / 100 : 0.003; })();
     const onBoard = (p, y, margin = 0.16) => p && Math.abs(p.y - y) < margin && p.x > TIP_A - 0.35 && p.x < TIP_B + 0.35;
 
     if (fit && s === 's6_insert') {
-      // 矢板を持つ → 片側を差し込む → もう片側を斜めから回し入れる → 左右へずらす
+      // 矢板を持つ → 片側を差し込む → もう片側を斜めから回し入れる → 振り戻して左右に掛ける（やり返し）
       if (fit.phase === 'grip' && w.tapped) {
         const ext = view.showFit(fit, row, boardLength);
         const p = scene.wallPoint(w.tapped.x, w.tapped.y, HOLD_Z);
@@ -529,11 +634,10 @@ async function boot() {
     } else if (fit && s === 's7_hammer') {
       const y = boardY(row, fit.result().gapAbove);
       const striker = hand === 'kakeya' || hand === 'hammer';
-      if (striker && w.tapped) {
-        const p = scene.wallPoint(w.tapped.x, w.tapped.y, WALL);
-        if (onBoard(p, y)) {
+      if (striker && tapped) {
+        if (onBoard(tapped, y)) {
           const left = MID + fit.offset - boardLength / 2;
-          const t = Math.min(1, Math.max(0, (p.x - left) / boardLength));
+          const t = Math.min(1, Math.max(0, (tapped.x - left) / boardLength));
           let bad = null;
           if (hand === 'hammer') bad = 'ironHammer';
           else if (!handsClear || hands.some((h) => Math.abs(t - h) < HAND_HIT)) bad = 'hitHand';   // 相番者の手がある
@@ -541,10 +645,9 @@ async function boot() {
           if (bad) wrong(bad);
           else { fit.hit(t); sound.play('thud'); }
         }
-      } else if (hand === 'suiheiki' && w.tapped) {
+      } else if (hand === 'suiheiki' && tapped) {
         // 水平器を当てる：傾きが分かる
-        const p = scene.wallPoint(w.tapped.x, w.tapped.y, WALL);
-        if (onBoard(p, y, 0.22)) { levelText = T.LEVEL[fit.level()]; levelShow = 3.5; sound.play('click'); }
+        if (onBoard(tapped, y, 0.22)) { levelText = T.LEVEL[fit.level()]; levelShow = 3.5; sound.play('click'); }
       } else if (!striker && hand !== 'suiheiki' && w.down) {
         const p = scene.wallPoint(w.x, w.y, WALL);
         if (onBoard(p, y, 0.22)) { fit.lift(dt); strokeUsed = true; }
@@ -552,29 +655,46 @@ async function boot() {
       if ((striker || hand === 'suiheiki') && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
     } else if (fit && s === 's8_back') {
       const y = boardY(row);
-      if (shovel && hand !== 'tsuruhashi' && pressed && onBoard(pressed, y + BOARD_H * 0.3, 0.24)) {
-        // 裏込め：スコップを入れた回数だけ、土が入る
+      const side = (p) => (p.x < MID ? 'left' : 'right');
+      if ((hand === 'kensaki' || hand === 'kaku') && pressed && onBoard(pressed, y + BOARD_H * 0.3, 0.24)) {
+        // 裏込め：スコップを入れた回数だけ、裏へ土が入る
         fit.fill(FILL_STROKE); view.dig(hand, pressed); sound.play('dig'); strokeUsed = true;
-      } else if (hand === 'kusabi' && w.tapped) {
-        const p = scene.wallPoint(w.tapped.x, w.tapped.y, WALL);
-        if (onBoard(p, y, 0.2)) { const side = p.x < MID ? 'left' : 'right'; if (fit.wedge(side)) { sound.play('click'); view.setWedge(row, side, 0); } }
-      } else if ((hand === 'kakeya' || hand === 'hammer') && w.tapped) {
-        const p = scene.wallPoint(w.tapped.x, w.tapped.y, WALL);
-        for (const side of ['left', 'right']) {
-          const q = view.wedgePoint(row, side);
-          if (p && Math.hypot(p.x - q.x, p.y - q.y) < 0.22 && fit.drive(side)) { view.strike(); sound.play('thud'); view.setWedge(row, side, fit.wedgeState(side)); }
+      } else if (hand === 'tsukibo' && pressed && onBoard(pressed, y + BOARD_H * 0.3, 0.26)) {
+        // 突き棒で突き固める
+        fit.tamp(); view.dig('tsukibo', pressed); sound.play('thud'); strokeUsed = true;
+      } else if (hand === 'kusabi' && tapped) {
+        if (onBoard(tapped, y, 0.2) && fit.wedge(side(tapped))) { sound.play('click'); view.setWedge(row, side(tapped), 0); }
+      } else if ((hand === 'kakeya' || hand === 'hammer') && tapped) {
+        // 1次分の緩んだくさびを打ち直す／今の矢板のくさびを打ち込む
+        const q0 = view.oldWedgePoint(old.side);
+        if (old.hits < 2 && Math.hypot(tapped.x - q0.x, tapped.y - q0.y) < 0.18) { old.hits += 1; view.setOldWedge(old.side, old.hits); view.strike(); sound.play('thud'); }
+        else for (const sd of ['left', 'right']) {
+          const q = view.wedgePoint(row, sd);
+          if (Math.hypot(tapped.x - q.x, tapped.y - q.y) < 0.22 && fit.drive(sd)) { view.strike(); sound.play('thud'); view.setWedge(row, sd, fit.wedgeState(sd)); }
         }
+      } else if (hand === 'sangi' && tapped) {
+        // 縦桟木を、杭の近くに当てる（左右1本ずつ）
+        if (tapped.y > BAY.bottom - 0.1 && tapped.y < BAY.top + BOARD_H * 2 && !battens[side(tapped)]) { battens[side(tapped)] = true; syncBattens(); sound.play('click'); }
+      } else if (hand === 'kanazuchi' && tapped) {
+        // 桟木を釘で止める。1枚目は、1次分の最下段の矢板にも重ねて止める
+        const sd = side(tapped);
+        if (lack('nails')) { /* 釘が無い */ } else if (!battens[sd]) note('battenFirst');
+        else if (tapped.y > BAY.top + 0.02 && tapped.y < BAY.top + BOARD_H * 1.7) {
+          if (old.hits < 2) wrong('looseOld');
+          else if (!lap[sd]) { lap[sd] = true; view.addNail(sd, view.lapY); view.strike(); sound.play('thud'); }
+        } else if (onBoard(tapped, y, 0.2) && fit.nail(sd)) { view.addNail(sd, y); view.strike(); sound.play('thud'); }
       } else if (w.tapped && !hand) {
-        if (!lack('fill')) lack('wedge');
+        if (!lack('fill') && !lack('tamp') && !lack('wedge') && !lack('batten')) lack('nail');
       }
-      if ((hand === 'kakeya' || hand === 'hammer' || hand === 'kusabi') && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
+      if (['kakeya', 'hammer', 'kusabi', 'sangi', 'kanazuchi'].includes(hand) && w.down) toolPoint = scene.wallPoint(w.x, w.y, WALL);
     }
 
-    // スコップ・つるはし：画面を押した回数だけ、掘る・ならす
+    // スコップ・つるはし：画面を押した回数だけ掘る。まだ掘ってはいけない段を掘ろうとしたら間違い
     if (shovel && pressed && !strokeUsed) {
       const r = soil.stroke(hand, pressed.x, pressed.y);
       view.dig(hand, pressed);
       if (r.moved > 0) { view.crumble(pressed.x, pressed.y, r.moved); sound.play('dig'); }
+      else if (r.over) wrong('overDig');
     }
     // どべら：当てたままなぞって、そぎ落とす。溝の所を押したら、杭のわきから溝をのぞく視点に変える
     if (hand === 'dobera' && !(fit && s === 's6_insert')) {
@@ -588,6 +708,7 @@ async function boot() {
         const r = soil.use(hand, aim.x, aim.y, dt);
         toolPoint = aim;
         if (r.moved > 0) { scraping = true; view.crumble(aim.x, aim.y, r.moved); }
+        else if (r.over && w.pressed) wrong('overDig');
       }
     }
     // スケールで杭の間を測る
@@ -598,7 +719,7 @@ async function boot() {
         if (flow.send('measure').ok) { sound.play('click'); refresh(); }
       }
     } else { measureHold = 0; if (measureShow <= 0) tapeY = null; }
-    if (w.tapped && !hand && s === 's2_prep') lack('dig');
+    if (w.tapped && !hand && (s === 's2_prep' || (s === 's6_insert' && !fit))) lack('dig');
 
     view.setTool(hand, toolPoint, scraping, dt);
     view.setTape(tapeY);
@@ -667,8 +788,8 @@ async function boot() {
       else if (Math.max(fit.gaps().left, fit.gaps().right) > 0.031) at('arrow', MID, boardY(flow.row) - 0.26, T.ARROW.lift, 'hint');
     }
     if (fit && flow.state === 's8_back') {
-      const v = fit.result().voidLeft;
-      at('void', MID, boardY(flow.row) - 0.2, v <= 0 ? T.BACK.done : T.BACK.label(Math.round((1 - v) * 100)), v <= 0 ? 'good' : 'label');
+      const b = fit.back(); const full = fit.result().voidLeft <= 0;
+      at('void', MID, boardY(flow.row) - 0.2, full ? T.BACK.done : T.BACK.label(Math.round(b.filled * 100), Math.round(b.packed * 100)), full ? 'good' : 'label');
     }
     if (flow.state === 's9_check' || flow.state === 's10_report') {
       for (const c of T.CHECKS) {
@@ -707,13 +828,14 @@ async function boot() {
 
   if (params.has('debug')) {
     window.__game = {
-      flow, walker, inventory, stash, soil, view, cutView, ui, scene, input, sound, act, gap, seed, probe, done, checks, mate,
+      flow, walker, inventory, stash, worn, soil, view, cutView, ui, scene, input, sound, act, gap, seed, probe, done, checks, mate, battens, lap, old,
       models: { worker: !!models.worker, hoe: !!models.hoe, tools: models.tools.size },
       get fit() { return fit; }, get cut() { return cut; }, get powered() { return powered; }, get mode() { return mode; }, get hand() { return hand; }, get elapsed() { return elapsed; },
-      get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); },
+      get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, get tbmAsk() { return tbmAsk; },
       get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get levelText() { return levelShow > 0 ? levelText : ''; },
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
+      fingerY: (y) => aimToFinger(y, canvas.getBoundingClientRect()),
       teleport(x, z, yaw = walker.yaw) { walker.set(x, z, yaw); lastSafe = { x, z }; lastOff = { x, z }; scene.cut(); },
     };
   }
@@ -779,9 +901,11 @@ async function boot() {
       if (Math.floor(walker.walked / 0.75) !== stepCount) { stepCount = Math.floor(walker.walked / 0.75); if (mode === 'walk') sound.play('step'); }
       // 相番者：矢板を運ぶときは後ろを付いて来る。頼まれたら分電盤へ行ってつなぐ。ふだんは決まった所へ歩く
       if (mate.follow) { mate.tx = walker.pos.x - Math.sin(walker.facing) * 1.6; mate.tz = walker.pos.z + Math.cos(walker.facing) * 1.6; }
+      else if (mate.path.length && !mate.task) { mate.tx = mate.path[0].x; mate.tz = mate.path[0].z; }
       const ddx = mate.tx - mate.x; const ddz = mate.tz - mate.z; const dist = Math.hypot(ddx, ddz);
       const stepLen = Math.min(dist, 2.4 * dt);
       if (dist > 0.03) { mate.x += ddx / dist * stepLen; mate.z += ddz / dist * stepLen; mate.walked += stepLen; mate.facing = Math.atan2(ddx, -ddz); }
+      if (mate.path.length && !mate.follow && !mate.task && dist <= 0.05) { mate.path.shift(); if (!mate.path.length) { mate.facing = Math.PI; refresh(); } }
       if (mate.task === 'go' && dist <= 0.05) { mate.task = 'plug'; mate.timer = 1.4; mate.facing = Math.PI; partner.setPose('work'); }
       else if (mate.task === 'plug') {
         mate.timer -= dt;

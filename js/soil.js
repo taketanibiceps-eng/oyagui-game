@@ -61,10 +61,13 @@ export function createSoil(seed = 1) {
   const rand = rng(seed);
   const amounts = new Map();
   const changed = new Set();
+  let limited = false;       // setLimit を一度でも呼んだか
   let locked = 0;            // 上からこの段数までは、矢板を入れ終わっていて、もう削れない
+  let limit = BAY.rows;      // 上からこの段数までは掘ってよい（一気に深く掘らない）
   for (const p of ['A', 'B']) for (const k of ['face', 'groove']) for (let r = 0; r < BAY.rows; r++) amounts.set(pileId(p, k, r), 0.8 + 0.2 * rand());
   for (const p of ['A', 'B']) for (let r = 0; r < BAY.rows; r++) amounts.set(baseId(p, r), 1);
-  for (let c = 0; c < BAY.cols; c++) for (let r = 0; r < BAY.rows; r++) amounts.set(faceId(c, r), rand() < 0.5 ? 0.45 + 0.55 * rand() : 0.08 * rand());
+  // 掘削面は、まだ掘っていない地山（どのマスにも土がある）
+  for (let c = 0; c < BAY.cols; c++) for (let r = 0; r < BAY.rows; r++) amounts.set(faceId(c, r), 0.75 + 0.25 * rand());
   const ids = [...amounts.keys()];
   const rects = new Map(ids.map((id) => [id, rectOf(id)]));
   const faceIds = ids.filter((id) => id[0] === 'f');
@@ -86,13 +89,15 @@ export function createSoil(seed = 1) {
       const power = POWER[tool];
       if (!power) return { moved: 0 };
       const radius = BRUSH[tool];
-      let moved = 0;
+      let moved = 0; let deep = false;
       for (const id of ids) {
         const r = rects.get(id);
         const dx = Math.max(r.x0 - x, 0, x - r.x1); const dy = Math.max(r.y0 - y, 0, y - r.y1);
         if (Math.hypot(dx, dy) > radius) continue;
         const kind = kindOf(id);
-        if (Number(id.slice(id.lastIndexOf(':') + 1)) < locked) continue;
+        const zoneRow = Number(id.slice(id.lastIndexOf(':') + 1));
+        if (zoneRow < locked) continue;
+        if (zoneRow >= limit) { deep = true; continue; }       // まだ掘ってはいけない段
         if (kind === 'pile' && tool !== 'dobera' && id.includes(':groove:')) continue;   // 溝の土は、どべらでないと落ちない
         let rate = RATE[kind] * power[kind];
         if (kind === 'pile' && id.includes(':groove:')) {
@@ -108,7 +113,8 @@ export function createSoil(seed = 1) {
         const next = fall ? below(id) : null;
         if (next) set(next, amounts.get(next) + take * fall);
       }
-      return { moved };
+      const pointRow = Math.floor((BAY.top - y) / ROW_H);
+      return { moved, over: moved === 0 && deep && pointRow >= limit && pointRow < BAY.rows };
     },
     // スコップやつるはしを1回入れる（画面を1回押すごとに1回）
     stroke(tool, x, y) { return this.use(tool, x, y, STROKE); },
@@ -129,6 +135,18 @@ export function createSoil(seed = 1) {
       return { pile: mean('p:'), base: mean('b:'), face: faceStart > 0 ? Math.min(1, faceNow / faceStart) : 0 };
     },
     get locked() { return locked; },
+    get limit() { return limit; },
+    // 掘ってよい段を広げる（狭めることはできない）
+    setLimit(n) { limit = Math.max(limit === BAY.rows && n < BAY.rows && !limited ? 0 : limit, n); limited = true; },
+    // その矢板の段（0〜2）に、掘っていない土が残っていて矢板が入らないか
+    faceBlocked(boardRow) {
+      let sum = 0; let n = 0;
+      for (const r of [boardRow * 2, boardRow * 2 + 1]) {
+        for (let c = 0; c < BAY.cols; c++) { sum += Math.min(1, amounts.get(faceId(c, r))); n++; }
+        for (const p of ['A', 'B']) { sum += Math.min(1, amounts.get(baseId(p, r))); n++; }
+      }
+      return sum / n > 0.25;
+    },
     lockRows(n) { locked = Math.max(locked, n); },
     consumeChanged() { const list = [...changed]; changed.clear(); return list; },
   };

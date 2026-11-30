@@ -102,6 +102,8 @@ export function buildSite() {
     wood: new THREE.MeshLambertMaterial({ color: 0xc9a46a }),
     steel: new THREE.MeshLambertMaterial({ map: steelTexture() }),
     office: new THREE.MeshLambertMaterial({ color: 0xe9e6dc }),
+    car: new THREE.MeshLambertMaterial({ color: 0xf2f2ee }),
+    tire: new THREE.MeshLambertMaterial({ color: 0x1d1e21 }),
     roof: new THREE.MeshLambertMaterial({ color: 0x8b949c }),
     glass: new THREE.MeshLambertMaterial({ color: 0x8fb4cf }),
     door: new THREE.MeshLambertMaterial({ color: 0x5b6672 }),
@@ -241,6 +243,26 @@ export function buildSite() {
     box(1.6, 0.9, 0.06, M.glass, cx - 0.9, 1.5, b.z1 + 0.03);
     const sign = labelPlane('詰所', { width: 1.2, height: 0.42, bg: '#14254a', fg: '#ffffff' });
     sign.position.set(cx - 0.9, 2.2, b.z1 + 0.04); sign.userData.keep = true; g.add(sign);
+  }
+
+  // ---- 車（装備と腰道具を積んである。横の戸が開いている）----
+  {
+    const c = BLOCKS.find((k) => k.id === 'car');
+    const cx = (c.x0 + c.x1) / 2; const cz = (c.z0 + c.z1) / 2;
+    box(4.1, 0.85, 1.7, M.car, cx, 0.72, cz, true);                 // 車体の下半分
+    box(3.3, 0.75, 1.62, M.car, cx - 0.3, 1.5, cz, true);           // 上半分
+    box(0.06, 0.5, 1.4, M.glass, cx - 1.96, 1.52, cz);              // 後ろの窓
+    box(0.9, 0.5, 0.04, M.glass, cx + 0.75, 1.52, c.z1 + 0.0);      // 横の窓
+    box(1.3, 1.25, 0.05, M.door, cx - 0.75, 1.05, c.z1 - 0.06);     // 開いた戸口（中が暗く見える）
+    box(1.3, 0.06, 0.5, M.shelf, cx - 0.75, 0.55, c.z1 + 0.2);      // 荷台の端（装備を並べてある）
+    for (const [dx, col] of [[-1.15, 0xf2c21a], [-0.85, 0x2f6fa8], [-0.55, 0xf4f4f0], [-0.3, 0xe2572b]]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.26), new THREE.MeshLambertMaterial({ color: col }));
+      m.position.set(cx + dx, 0.66, c.z1 + 0.22); m.userData.keep = true; g.add(m);
+    }
+    for (const dx of [-1.35, 1.3]) for (const dz of [-0.82, 0.82]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 16), M.tire);
+      wheel.rotation.x = Math.PI / 2; wheel.position.set(cx + dx, 0.32, cz + dz); wheel.castShadow = true; g.add(wheel);
+    }
   }
 
   // ---- 倉庫（北側が開いたコンテナ。中に棚）----

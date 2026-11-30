@@ -13,7 +13,8 @@ const GAP_START = 0.06;
 const LIFT_RATE = 0.05;            // 手で押し上げる速さ（m/秒）
 const HIT = 0.008;                 // 掛矢で1回叩いて詰まる量（叩いた側）
 const HIT_FAR = 0.002;             // 叩いた反対の側が詰まる量
-const FILL_RATE = 0.35;            // 裏込めの速さ（1秒あたり）
+const FILL_RATE = 0.6;             // 裏込め：土を入れる速さ（1秒あたり。全部で1）
+const TAMP = 0.34;                 // 突き棒で1回突いて締まる量
 const GRIP_EDGE = 0.12;            // 端からこの割合より内側を持つ
 const SWING_CLEAR = 0.005;         // 回し入れるときに要る余裕
 const DRIVE_HITS = 2;              // くさびを叩き込む回数
@@ -45,7 +46,9 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
   const hi = Math.min(POCKET - half, half + SWING_CLEAR);
   let tilt = 0; let swing = 0;
   let gapL = GAP_START; let gapR = GAP_START;      // 上の矢板との隙間（左の端・右の端）
-  let voidLeft = Math.min(1, 0.4 + 0.6 * bump);
+  const void0 = Math.min(1, 0.4 + 0.6 * bump);     // 裏の隙間（何もしないとき）
+  let filled = 0; let packed = 0;                  // 入れた土・突き固めた土（どちらも0〜1）
+  const nails = { left: false, right: false };     // 桟木への釘止め
   const wedge = { left: -1, right: -1 };     // -1＝置いていない、0〜＝叩いた回数
   const fit = {
     phase: 'grip',      // grip → tilt → swing → slide → lift → back
@@ -96,11 +99,27 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
     level() { const d = gapL - gapR; return Math.abs(d) <= LEVEL_OK ? 'level' : d > 0 ? 'left' : 'right'; },
     // 叩き終わり（これでよし）。裏込めへ進む
     seat() { if (fit.phase !== 'lift') return false; fit.phase = 'back'; return true; },
+    // 裏へ土を入れる（スコップ）。入れただけでは締まらない
     fill(dt) {
       if (fit.phase !== 'back') return { ok: false };
-      voidLeft = Math.max(0, voidLeft - FILL_RATE * dt);
+      filled = Math.min(1, filled + FILL_RATE * dt);
       return { ok: true };
     },
+    // 突き棒で突き固める。入れた土の分だけ締まる
+    tamp() {
+      if (fit.phase !== 'back') return false;
+      packed = Math.min(filled, packed + TAMP);
+      return true;
+    },
+    back: () => ({ filled, packed }),
+    // 桟木に釘で止める（左・右）
+    nail(side) {
+      if (fit.phase !== 'back' || nails[side]) return false;
+      nails[side] = true;
+      return true;
+    },
+    nailState: (side) => nails[side],
+    nailed: () => nails.left && nails.right,
     wedge(side) {
       if (fit.phase !== 'back' || wedge[side] !== -1) return false;
       wedge[side] = 0;
@@ -116,7 +135,8 @@ export function createBoardFit({ gap, length, bump = 0, lean = 1 }) {
     wedges: () => ['left', 'right'].filter((s) => wedge[s] >= DRIVE_HITS).length,
     result() {
       const k = fit.kakari();
-      return { gapAbove: Math.max(gapL, gapR), tilt: gapL - gapR, kakariL: k.left, kakariR: k.right, voidLeft, wedges: fit.wedges() };
+      const voidLeft = packed >= 1 - 1e-9 ? 0 : void0 * (1 - packed);
+      return { gapAbove: Math.max(gapL, gapR), tilt: gapL - gapR, kakariL: k.left, kakariR: k.right, voidLeft, wedges: fit.wedges(), nails: (nails.left ? 1 : 0) + (nails.right ? 1 : 0) };
     },
   };
   return fit;
