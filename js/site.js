@@ -320,7 +320,7 @@ export function buildSite(props = new Map()) {
     const bag = (x, y, z, ry) => { const b = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), bagMat); b.scale.set(0.46, 0.15, 0.28); b.rotation.y = ry; b.position.set(x, floor + y, z); b.castShadow = true; g.add(b); };
     for (let k = 0; k < 3; k++) { bag(sump.x0 + 0.15 + k * 0.32, 0.07, sump.z0 + 0.02, 0); bag(sump.x1 - 0.02, 0.07, sump.z0 + 0.2 + k * 0.3, Math.PI / 2); }
     for (let k = 0; k < 2; k++) { bag(sump.x0 + 0.31 + k * 0.32, 0.2, sump.z0 + 0.03, 0); bag(sump.x1 - 0.03, 0.2, sump.z0 + 0.35 + k * 0.3, Math.PI / 2); }
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.45, 14, 1, true), new THREE.MeshLambertMaterial({ color: 0x24272b, side: THREE.DoubleSide }));
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.45, 16, 1, true), new THREE.MeshLambertMaterial({ color: 0x24272b, side: THREE.DoubleSide }));
     pipe.position.set(sx, floor + 0.22, sz); pipe.castShadow = true; g.add(pipe);
     // 残土の山（重機が掘った土）
     const heap = BLOCKS.find((b) => b.id === 'heap');
@@ -393,6 +393,21 @@ export function buildSite(props = new Map()) {
     sign.position.set(cx, 1.42, cz + 0.16); sign.userData.keep = true; g.add(sign);
     const t = BLOCKS.find((k) => k.id === 'tank');
     box(t.x1 - t.x0, 1.2, t.z1 - t.z0, M.tank, (t.x0 + t.x1) / 2, 0.6, (t.z0 + t.z1) / 2, true);
+    // ノッチタンク（ポンプの排水先。泥を沈めてから流す）：上の開いた鋼の箱、仕切り板、たまった水
+    {
+      const n = blockOf('notch'); const w = n.x1 - n.x0; const d = n.z1 - n.z0; const H = 1.0;
+      const steel = new THREE.MeshLambertMaterial({ color: 0x5f7f86 }); const dark = new THREE.MeshLambertMaterial({ color: 0x3b4a50 });
+      for (const z of [n.z0 + 0.03, n.z1 - 0.03]) box(w, H, 0.06, steel, n.cx, H / 2 + 0.08, z, true);
+      for (const x of [n.x0 + 0.03, n.x1 - 0.03]) box(0.06, H, d - 0.12, steel, x, H / 2 + 0.08, n.cz, true);
+      box(w, 0.06, d, dark, n.cx, 0.11, n.cz);
+      for (const x of [n.x0 + 0.3, n.x1 - 0.3]) box(0.1, 0.08, d + 0.1, dark, x, 0.04, n.cz);                    // 台
+      for (const x of [n.cx - 0.33, n.cx + 0.33]) box(0.03, H - 0.25, d - 0.12, dark, x, H / 2 + 0.05, n.cz);       // 仕切り板
+      for (const x of [n.x0, n.cx, n.x1]) box(0.05, H + 0.04, 0.05, dark, x, H / 2 + 0.08, n.z1 + 0.01);            // 補強のリブ
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.14, d - 0.14), new THREE.MeshLambertMaterial({ color: 0x8b8f80 }));
+      pool.rotation.x = -Math.PI / 2; pool.position.set(n.cx, 0.82, n.cz); g.add(pool);
+      const sign = labelPlane('ノッチタンク', { width: 0.9, height: 0.2, bg: '#ffffff', fg: '#14254a' });
+      sign.position.set(n.cx + 0.4, 0.72, n.z1 + 0.045); sign.userData.keep = true; g.add(sign);
+    }
     // 矢板置き場：掘削の肩から離した地上に、平積み（作業台のとなり）
     const s = BLOCKS.find((k) => k.id === 'stock');
     for (let i = 0; i < 9; i++) box(s.x1 - s.x0 - 0.1, 0.06, BOARD_H, M.wood, (s.x0 + s.x1) / 2, 0.11 + (i % 3) * 0.065, s.z0 + 0.14 + Math.floor(i / 3) * 0.27, true);

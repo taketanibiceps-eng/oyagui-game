@@ -22,8 +22,16 @@ export const PLACES = {
   bench: { x: 11.5, z: 9.7, level: 'ground' },    // 矢板を切る作業台（矢板置き場のとなり）
   panel: { x: 6.5, z: 10.4, level: 'ground' },    // 分電盤
   bay: { x: 9.75, z: -5.7, level: 'pit' },        // 3番と4番の杭の間
-  tank: { x: 1.2, z: 7.4, level: 'ground' },      // 排水先のタンク
+  tank: { x: 1.2, z: 7.4, level: 'ground' },      // 水のタンク
+  edge: { x: 3.2, z: 3.85, level: 'ground' },     // 掘削の西の縁（釜場の真上）。ここからサニーホースを下ろし、電工ドラムを置く
+  notch: { x: -2.0, z: 4.45, level: 'ground' },   // ノッチタンク（排水先）の前
+  sump: { x: 5.95, z: 3.85, level: 'pit' },       // 釜場の前
+  bm: { x: 7.0, z: 0.6, level: 'pit' },           // 基準の杭（床付けの高さに合わせてある）の前
 };
+// 基準の杭そのものの位置
+export const BM_STAKE = { x: 7.0, z: 0.0 };
+// ノッチタンクへ出る口（安全通路の北のバーを、この x の間だけ開けてある）
+export const NOTCH_GATE = [-2.8, -1.2];
 
 // 車両通路：重機やダンプが、のり面の正面から場外（西）へ行き来する道。安全通路は、ここにはかけない
 export const CAR_ROUTE = { x0: SITE.x0, x1: RAMP.x0, z0: RAMP.z0 - 0.8, z1: RAMP.z1 + 0.8 };
@@ -53,7 +61,7 @@ export const BARRIERS = (() => {
     [W, north[2], W, north[3]], [E, north[2], E, north[3]],     // 詰所・車の前 → 車両通路の手前（北の端は開けてある）
     [W, south[2], W, N - 0.3],                                  // 車両通路を渡った所 → 南（西側。倉庫へ出る所は開ける）
     [E, south[2], E, N],                                        // 同じく東側
-    [E, N, LANDING.x0 + 0.1, N],                                // 掘削の南：北側（昇降階段の踊り場の口は開ける）
+    [E, N, NOTCH_GATE[0], N], [NOTCH_GATE[1], N, LANDING.x0 + 0.1, N],   // 掘削の南：北側（ノッチタンクへ出る口と、昇降階段の踊り場の口は開ける）
     [END, N, END, S],                                           // 東の端
     [W, S, 5.7, S], [7.3, S, 8.8, S], [12.5, S, END, S],        // 南側（分電盤・道具置き場と作業台へ出る所は開ける）
   ];
@@ -92,6 +100,7 @@ export const BLOCKS = [
   { id: 'store', level: 'ground', x0: -18, x1: -12, z0: 7, z1: 9.4 },
   { id: 'panel', level: 'ground', x0: 6.2, x1: 6.8, z0: 10.9, z1: 11.3 },
   { id: 'tank', level: 'ground', x0: 0, x1: 2.4, z0: 8, z1: 9.5 },
+  { id: 'notch', level: 'ground', x0: -3.0, x1: -1.0, z0: 2.6, z1: 3.8 },             // ノッチタンク（ポンプの排水先。泥を沈めてから流す）
   { id: 'bench', level: 'ground', x0: 10.9, x1: 12.1, z0: 8.4, z1: 8.85 },
   { id: 'stock', level: 'ground', x0: 13.0, x1: 14.9, z0: 8.2, z1: 9.0 },
   { id: 'generator', level: 'ground', x0: 3.3, x1: 4.7, z0: 12.15, z1: 12.85 },      // 発電機

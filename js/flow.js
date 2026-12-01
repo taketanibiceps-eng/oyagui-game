@@ -1,5 +1,7 @@
 // 作業①（どべら落としと矢板はめ）の進行。画面は持たない。
 import { CUT_MISTAKES } from './cut.js';
+import { PUMP_MISTAKES } from './pump.js';
+import { LEVEL_MISTAKES } from './level.js';
 
 // 手掘り・どべら・ならしは s2_prep の間に自分で進める（順番は強制しない）。
 
@@ -15,14 +17,16 @@ export const STATES = [
   's8_batten',    // 3枚とも入れ終わってから、縦桟木を当てて釘で止める
   's9_check',     // 仕上がりを確かめる
   's10_report',   // 作業主任者へ報告
+  'j_work',       // 作業②（レベル確認）・作業③（水中ポンプ）の作業中。細かい手順は level.js / pump.js が持つ
   'result',
 ];
 
 export const BOARDS_TOTAL = 3;
 
-export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'orderFill', 'earlyBatten', 'noWedge', 'looseOld', 'noBatten', 'noCheck'];
+export const MISTAKES = ['noDeclare', 'noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'overDig', 'gripEnd', 'hitHand', 'ironHammer', 'orderFill', 'earlyBatten', 'noWedge', 'looseOld', 'noBatten', 'noCheck', ...PUMP_MISTAKES, ...LEVEL_MISTAKES];
+export const JOBS = ['job1', 'job2', 'job3'];
 // 不安全行動（けがにつながる行い）。3回目で、元請けが飛んできて退場になる。手順や出来の間違いは数えない
-export const UNSAFE = ['noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand'];
+export const UNSAFE = ['noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand', 'cableHang', 'pumpLive', 'goInside'];
 export const UNSAFE_LIMIT = 3;
 // 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場／ejected＝不安全行動3回で退場／kickback＝立ち位置が悪く、丸のこのキックバックで労災事故
 export const BAD_ENDS = ['fall', 'expelled', 'ejected', 'kickback'];
@@ -44,6 +48,16 @@ const NEEDS = {
   goggles: ['megane'],
   drum: ['drum'],
   cord: ['cord'],
+  // 作業③（水中ポンプ）
+  pumpSet: ['pump'],
+  hoseSet: ['hose'],
+  bandSet: ['band'],
+  ropeSet: ['rope'],
+  // 作業②（レベル確認）
+  laser: ['laser'],
+  staff: ['staff'],
+  receiver: ['receiver'],
+  shave: ['kaku', 'joren', 'kensaki'],
 };
 
 // ctx：has(id)＝その道具を持っているか、grooveBlocked(row)＝その段の溝に土が残っているか、
@@ -53,6 +67,7 @@ const NEEDS = {
 export function createFlow(ctx) {
   const flow = {
     state: 'intro',
+    job: 'job1',        // 'job1'（矢板入れ）｜'job2'（レベル確認）｜'job3'（雨の日の水中ポンプ）
     boardsDone: 0,
     board: null,        // 選んだ矢板
     carrying: false,
@@ -82,15 +97,22 @@ export function createFlow(ctx) {
         flow.bad = kind; flow.carrying = false;
         return to('result');
       }
-      if (event === 'start') return s === 'intro' ? to('s1_brief') : no();
+      if (event === 'start' || event.startsWith('start:')) {      // はじめる（作業を選ぶ）
+        const job = event === 'start' ? 'job1' : event.slice(6);
+        if (!JOBS.includes(job)) throw new Error('作業の一覧に無い: ' + job);
+        if (s !== 'intro') return no();
+        flow.job = job;
+        return to('s1_brief');
+      }
       if (event === 'declare') { if (s !== 's1_brief') return no(); flow.declared = true; return { ok: true }; }
       if (event === 'brief') {
         if (!live) return no();
-        return s === 's1_brief' ? to('s2_prep') : { ok: true };
+        return s === 's1_brief' ? to(flow.job === 'job1' ? 's2_prep' : 'j_work') : { ok: true };
       }
       if (event === 'store') return live && s !== 's1_brief' ? { ok: true } : { ok: false, note: 'needBrief' };
       if (event === 'report') {
         if (s === 's10_report') return to('result');
+        if (s === 'j_work' && ctx.jobDone()) return to('result');
         if (s === 's9_check') return mistake('noCheck');
         return { ok: false, note: 'notYet' };
       }

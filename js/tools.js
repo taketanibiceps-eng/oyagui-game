@@ -24,7 +24,8 @@ export const TOOLS = [
   { id: 'staff', name: '標尺' },
   // 水・電気
   { id: 'pump', name: '水中ポンプ' },
-  { id: 'hose', name: '排水ホース' },
+  { id: 'hose', name: 'サニーホース' },
+  { id: 'band', name: 'ホースバンド' },
   { id: 'rope', name: '吊りロープ' },
   { id: 'drum', name: '電工ドラム' },
   { id: 'drumBad', name: '電工ドラム（傷）' },
@@ -41,6 +42,10 @@ export const JOB_TOOLS = {
     ok: ['kaku', 'tsuruhashi'],
     forbidden: ['hammer', 'drumBad'],
   },
+  // 作業②：掘削重機の手元（床付けのレベル確認）
+  job2: { need: ['laser', 'receiver', 'staff', 'kaku'], ok: ['joren', 'kensaki'], forbidden: [] },
+  // 作業③：雨の日の水中ポンプ
+  job3: { need: ['pump', 'hose', 'band', 'rope', 'drum'], ok: ['cord', 'kensaki'], forbidden: ['drumBad'] },
 };
 
 export const EXTRA_SECONDS = 5;   // 要らない道具1つにつき足す時間
@@ -95,11 +100,19 @@ export const GEAR = [
   { id: 'gomute', name: 'ゴム手袋' },
 ];
 export const GEAR_NEED = ['kanazuchi', 'scale', 'suiheiki', 'nagagutsu', 'megane', 'tebukuro'];
+// 作業ごとの装備。need＝要る、ok＝着けていてもよい（腰道具はいつも着けている物なので、使わない作業でも減点しない）
+const BELT = ['kanazuchi', 'scale', 'suiheiki', 'megane'];
+export const GEAR_BY_JOB = {
+  job1: { need: GEAR_NEED, ok: [] },
+  job2: { need: ['nagagutsu', 'tebukuro'], ok: BELT },
+  job3: { need: ['nagagutsu', 'tebukuro'], ok: BELT },
+};
 
 // 身に着けた物の判定。違う物は1つにつき5秒足す（減点）
-export function judgeGear(ids) {
-  const missing = GEAR_NEED.filter((id) => !ids.includes(id));
-  const wrong = ids.filter((id) => !GEAR_NEED.includes(id));
+export function judgeGear(ids, job = 'job1') {
+  const g = GEAR_BY_JOB[job];
+  const missing = g.need.filter((id) => !ids.includes(id));
+  const wrong = ids.filter((id) => !g.need.includes(id) && !g.ok.includes(id));
   return { missing, wrong, penaltySeconds: wrong.length * EXTRA_SECONDS };
 }
 

@@ -13,6 +13,7 @@ export function createScene(canvas) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xe6eef4);
+  let dome = null;
   {
     // 空：大きな丸天井に色のぼかしを付ける
     const geo = new THREE.SphereGeometry(300, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -25,12 +26,13 @@ export function createScene(canvas) {
       colors.push(c.r, c.g, c.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    const dome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true, fog: false, depthWrite: false }));
+    dome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true, fog: false, depthWrite: false }));
     dome.renderOrder = -1;
     scene.add(dome);
   }
   scene.fog = new THREE.Fog(0xdfeaf2, 50, 180);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x9a8a70, 1.35));
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x9a8a70, 1.35);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.9);
   scene.add(sun, sun.target);
   renderer.shadowMap.enabled = true;
@@ -74,6 +76,14 @@ export function createScene(canvas) {
       camera.updateProjectionMatrix();
     },
     cut() { snap = true; },   // 次のコマで、カメラをなめらかに動かさず切り替える
+    // 雨の日：空を灰色に、遠くをかすませ、日ざしを弱くする
+    setRain(on) {
+      dome.material.color.setHex(on ? 0x8b9299 : 0xffffff);
+      scene.background.setHex(on ? 0xa7aeb4 : 0xe6eef4);
+      scene.fog.color.setHex(on ? 0xa7aeb4 : 0xdfeaf2); scene.fog.near = on ? 16 : 50; scene.fog.far = on ? 105 : 180;
+      hemi.intensity = on ? 1.1 : 1.35; hemi.color.setHex(on ? 0xdde4ec : 0xffffff);
+      sun.intensity = on ? 0.5 : 1.9;
+    },
 
     // 歩くときの視点：肩ごしに後ろから。pos＝足元、yaw＝視点の向き
     follow(pos, yaw, dt) {

@@ -145,3 +145,8 @@ body { font-family: var(--font); color: var(--white); -webkit-user-select: none;
 }
 .mark-hint { background: var(--yellow); color: #1a1a1a; border: 2px solid var(--navy); font-size: 15px; padding: 4px 10px; }
 .toast { max-width: min(calc(100% - 400px), 460px) !important; }
+/* はじめの画面：作業を選ぶボタン */
+.job-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.job-row .btn { flex: 1 1 30%; min-width: 150px; }
+/* 受光器の表示（液晶ふう） */
+.mark-lcd { background: #c9d6b4; color: #14201a; border: 3px solid #2a2f33; font: bold 22px ui-monospace, Menlo, Consolas, monospace; padding: 3px 12px; border-radius: 5px; letter-spacing: 1px; }

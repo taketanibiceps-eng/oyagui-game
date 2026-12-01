@@ -87,10 +87,12 @@ export function createUI(root, onAction, { screenPos } = {}) {
     portrait: () => window.innerHeight > window.innerWidth,
     close: closeOverlay,
 
-    showIntro(touch) {
+    // はじめの画面。jobs：[[id, 名前], …]。作業を1つ選んで始める
+    showIntro(touch, jobs = [['job1', BUTTON.start]]) {
       paused = true;
-      card(el('h1', 'title', TITLE), list('how', [...INTRO, touch ? CONTROLS.touch : CONTROLS.mouse]),
-        button(BUTTON.start, 'primary', () => { closeOverlay(); onAction('start'); }));
+      const row = el('div', 'job-row');
+      for (const [id, name] of jobs) { const b = button(name, 'primary', () => { closeOverlay(); onAction('start:' + id); }); b.dataset.job = id; row.append(b); }
+      card(el('h1', 'title', TITLE), list('how', [...INTRO, touch ? CONTROLS.touch : CONTROLS.mouse]), row);
     },
 
     setStep(label) { if (band.textContent !== label) band.textContent = label; band.hidden = !label; },
@@ -221,10 +223,10 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 指示のカード。「わかった」で閉じる
-    showOrder() {
+    showOrder(order = ORDER) {
       paused = true;
       return new Promise((resolve) => {
-        const c = card(el('div', 'order-title', ORDER.title), el('div', 'order-from', ORDER.from), list('order-lines', ORDER.lines),
+        const c = card(el('div', 'order-title', order.title), el('div', 'order-from', order.from), list('order-lines', order.lines),
           button(BUTTON.ok, 'primary', () => { closeOverlay(); resolve(); }));
         c.classList.add('card-order');
       });

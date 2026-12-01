@@ -2,10 +2,10 @@
 // 判断は soil.js / board.js がする。ここは形と位置だけ。
 
 import * as THREE from '../vendor/three.module.min.js';
-import { BAY, rectOf } from './soil.js';
+import { BAY, rectOf, pileId, baseId, faceId } from './soil.js';
 import { BOARD_H } from './board.js';
 import { plankTexture } from './site.js';
-import { soilTexture } from './textures.js';
+import { dugSoilTextures, mudSmearTexture, dustTexture } from './textures.js';
 
 const WALL = BAY.wallZ;                       // フランジの表面（z）
 const TIP_A = BAY.pileA + BAY.flange / 2;     // 左の杭のフランジの端
@@ -35,23 +35,45 @@ export const CHECK_POINTS = {
 
 const lambert = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
 
-// 土の塊の形。箱を細かく割って、手前の面と角を不ぞろいに動かす（同じ位置の点は同じだけ動くので、すき間は開かない）
-function lumpGeometry(w, h, seed) {
-  const geo = new THREE.BoxGeometry(w, h, 1, 3, 3, 2);
-  const pos = geo.attributes.position;
-  const rnd = (x, y, z, k) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + seed * 19.19 + k * 53.3) * 43758.5453; return v - Math.floor(v) - 0.5; };
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i); const y = pos.getY(i); const z = pos.getZ(i);
-    const kx = Math.round(x / w * 6); const ky = Math.round(y / h * 6); const kz = Math.round(z * 4);
-    const front = z > 0.49;
-    const edge = Math.abs(x) > w * 0.49 || Math.abs(y) > h * 0.49;
-    pos.setXYZ(i,
-      x + rnd(kx, ky, kz, 1) * w * (edge ? 0.16 : 0.1),
-      y + rnd(kx, ky, kz, 2) * h * (edge ? 0.22 : 0.12),
-      front ? z - (edge ? 0.22 + rnd(kx, ky, kz, 3) * 0.2 : rnd(kx, ky, kz, 3) * 0.28) : z);
-  }
-  geo.computeVertexNormals();
-  return geo;
+// ---- 土の形を決める、小さな道具 ----
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+// 位置から決まる乱れ（いつも同じ形になる）。0〜1
+const hash = (x, y, s) => { const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+function vnoise(x, y, s) {
+  const xi = Math.floor(x); const yi = Math.floor(y); const fx = x - xi; const fy = y - yi;
+  const ux = fx * fx * (3 - 2 * fx); const uy = fy * fy * (3 - 2 * fy);
+  const a = hash(xi, yi, s); const b = hash(xi + 1, yi, s); const c = hash(xi, yi + 1, s); const d = hash(xi + 1, yi + 1, s);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+const fbm = (x, y, s) => vnoise(x, y, s) * 0.55 + vnoise(x * 2.1, y * 2.1, s + 7) * 0.3 + vnoise(x * 4.3, y * 4.3, s + 13) * 0.15;
+
+const BACK = WALL - 0.1;                      // 素掘りの面（これより奥に土は見せない）
+const X0 = TIP_A; const X1 = TIP_B; const Y0 = BAY.bottom; const Y1 = BAY.top;
+const ROWS = BAY.rows; const ROW_H = (Y1 - Y0) / ROWS;
+const TILE = 0.62;                            // 土の絵の1枚ぶんの大きさ（m）
+const G = 9.2;                                // 落ちる土の、下向きの加速
+const FLAT = false;                           // 土の面を、面ごとの陰（角ばった見た目）にするか
+
+// 量 → 奥行き。量が 0.03 より少ない土は見せない（0.02〜0.06 で、なめらかに消える）
+function depthOf(kind, amount) {
+  const a = Math.min(1.3, amount);
+  const g = clamp((a - 0.02) / 0.04, 0, 1);
+  if (kind === 'pf') return g * (0.008 + 0.042 * a);     // フランジの表面に、薄くこびり付いた泥
+  if (kind === 'pg') return g * (0.04 + 0.085 * a);      // 溝に詰まった土
+  if (kind === 'b') return g * (0.05 + 0.3 * a);         // 杭ぎわに残った土
+  return g * (0.015 + 0.34 * a);                         // まだ掘っていない地山
+}
+// となりの区画との境目の奥行き。どちらも土があれば平均（なだらかにつながる）、
+// 片方が掘ってあれば低いほう（掘った区画には、となりの土がはみ出さない）
+const mix2 = (a, b, lim) => { const m = a < b ? a : b; const k = 1 - sstep(0, lim, m); return (a + b) * 0.5 * (1 - k) + m * k; };
+const mix4 = (a, b, c, d, lim) => { const m = Math.min(a, b, c, d); const k = 1 - sstep(0, lim, m); return (a + b + c + d) * 0.25 * (1 - k) + m * k; };
+// 段（上が0）と、境目へのつながり具合
+function rowOf(y) {
+  const t = clamp((Y1 - y) / ROW_H, 0, ROWS - 1e-4); const r = Math.floor(t); const f = t - r;
+  let n = r + (f < 0.5 ? -1 : 1); if (n < 0 || n >= ROWS) n = r;
+  return { r, n, w: sstep(0.2, 1, Math.abs(f - 0.5) * 2) };
 }
 
 function toolModel(id) {
@@ -100,41 +122,451 @@ function toolModel(id) {
   return g;
 }
 
+// 土くれ1つの形（不ぞろいな、ごろっとした塊）。大きさ1（直径）
+function clodGeometry() {
+  const geo = new THREE.IcosahedronGeometry(0.5, 1);
+  const pos = geo.attributes.position; const nor = geo.attributes.normal;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i); const y = pos.getY(i); const z = pos.getZ(i);
+    const k = 0.74 + 0.5 * hash(Math.round(x * 9), Math.round(y * 9) + Math.round(z * 9) * 3.7, 5);    // 同じ位置の点は同じだけ動く
+    pos.setXYZ(i, x * k, y * k, z * k);
+    nor.setXYZ(i, x * 2, y * 2, z * 2);         // 面の境目を立てすぎない（石ではなく、土の塊に見せる）
+  }
+  return geo;
+}
+
 export function createWorkView(soil, toolModels = new Map()) {
   const root = new THREE.Group();
   const plank = lambert(0xffffff, { map: plankTexture() });
   const wood = lambert(0xd0aa6c);
-  const soilMap = soilTexture(1);
-  const SOIL = { pf: lambert(0xb7a184, { map: soilMap, flatShading: true }), pg: lambert(0xa48d70, { map: soilMap, flatShading: true }), b: lambert(0xdcc7a6, { map: soilMap, flatShading: true }), f: lambert(0xead8b8, { map: soilMap, flatShading: true }) };
+  const dug = dugSoilTextures();
+  // 土は全部この1つの材質。濃さ（湿り・乾き・くぼみの陰）は頂点の色で付ける
+  const soilMat = lambert(0xffffff, { map: dug.map, bumpMap: dug.bump, bumpScale: 2.2, vertexColors: true, flatShading: FLAT });
+  const farSphere = () => new THREE.Sphere(new THREE.Vector3(MID, (Y0 + Y1) / 2, WALL + 0.2), 2.2);
+  // 目の位置と向き（描くたびに覚える）。道具の先や土ぼこりを、見た目の線に合わせるのに使う
+  const camPos = new THREE.Vector3(); const camRight = new THREE.Vector3(1, 0, 0); const camUp = new THREE.Vector3(0, 1, 0);
+  let camKnown = false;
 
-  // ---- 土 ----
-  const zones = new Map();
-  for (const id of soil.ids()) {
-    const r = rectOf(id);
-    const w = r.x1 - r.x0; const h = r.y1 - r.y0;
-    const kind = id[0] === 'p' ? (id.includes(':face:') ? 'pf' : 'pg') : id[0];
-    const mesh = new THREE.Mesh(lumpGeometry(w * 1.1, h * 1.14, zones.size + 1), SOIL[kind]);
-    mesh.castShadow = kind === 'b';
+  // ================= 土 =================
+  // 見せている量。本当の量（soil.js）を少し遅れて追いかける（スコップは、こじった時にえぐれる）
+  const shown = new Map();
+  for (const id of soil.ids()) shown.set(id, { a: soil.amount(id), hold: 0 });
+  const chasing = new Set();
+
+  // 矢板の入っている段（0〜2）。そこでは、土を矢板の裏より手前に見せない
+  const cover = new Uint8Array(BAY.boardRows); const fixedRows = new Set(); let heldRow = -1;
+  const COVER_Z = WALL - 0.08;
+  const boardRowOf = (y) => clamp(Math.floor((Y1 - y) / BOARD_H), 0, BAY.boardRows - 1);
+
+  // ---- 杭の間の地山と、杭ぎわの土：1枚の、でこぼこの面 ----
+  // 区画の並び：左から 杭ぎわA、地山6列、杭ぎわB。上から6段
+  const GC = BAY.cols + 2;
+  const gId = (c, r) => (c === 0 ? baseId('A', r) : c === GC - 1 ? baseId('B', r) : faceId(c - 1, r));
+  const gIndex = new Map();
+  const colEdge = [];
+  for (let c = 0; c < GC; c++) { colEdge.push(rectOf(gId(c, 0)).x0); for (let r = 0; r < ROWS; r++) gIndex.set(gId(c, r), r * GC + c); }
+  colEdge.push(X1);
+  const gDep = new Float32Array(GC * ROWS);
+  const ground = (() => {
+    const NX = 60; const NY = 38;
+    const gx = [X0 - 0.003, X0 + 0.006]; for (let i = 1; i < NX; i++) gx.push(X0 + (X1 - X0) * i / NX); gx.push(X1 - 0.006, X1 + 0.003);
+    const gy = [Y0 - 0.012]; for (let j = 1; j < NY; j++) gy.push(Y0 + (Y1 - Y0) * j / NY); gy.push(Y1 - 0.006, Y1 + 0.002);
+    const nx = gx.length; const ny = gy.length; const n = nx * ny;
+    const pos = new Float32Array(n * 3); const col = new Float32Array(n * 3); const uv = new Float32Array(n * 2);
+    // 点ごとの、変わらない値
+    const cell = new Int16Array(n); const cellX = new Int16Array(n); const cellY = new Int16Array(n); const cellXY = new Int16Array(n);
+    const wx = new Float32Array(n); const wy = new Float32Array(n);
+    const n1 = new Float32Array(n); const n2 = new Float32Array(n); const n3 = new Float32Array(n); const tone = new Float32Array(n);
+    const edge = new Uint8Array(n); const brow = new Uint8Array(n);
+    // 変わる値：スコップの跡、湿り、乾いたあとに残る湿り
+    const mark = new Float32Array(n); const wet = new Float32Array(n); const damp = new Float32Array(n);
+    const zs = new Float32Array(n);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i;
+      const border = i === 0 || i === nx - 1 || j === ny - 1;
+      const inner = i >= 2 && i <= nx - 3 && j >= 1 && j <= ny - 3;
+      const x = gx[i] + (inner ? (hash(i, j, 1) - 0.5) * 0.012 : 0);
+      const y = gy[j] + (inner ? (hash(i, j, 2) - 0.5) * 0.012 : 0);
+      pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = BACK + 0.001;
+      edge[k] = border ? 1 : 0; brow[k] = boardRowOf(y);
+      const xc = clamp(x, X0, X1 - 1e-4);
+      let c = 0; while (c < GC - 1 && xc >= colEdge[c + 1]) c++;
+      const s = (xc - colEdge[c]) / (colEdge[c + 1] - colEdge[c]);
+      let cn = c + (s < 0.5 ? -1 : 1); if (cn < 0 || cn >= GC) cn = c;
+      const row = rowOf(y);
+      cell[k] = row.r * GC + c; cellX[k] = row.r * GC + cn; cellY[k] = row.n * GC + c; cellXY[k] = row.n * GC + cn;
+      wx[k] = sstep(0.2, 1, Math.abs(s - 0.5) * 2); wy[k] = row.w;
+      n1[k] = fbm(x * 5.5, y * 5.5, 3) * 2 - 1;                       // 大きなうねり
+      n2[k] = fbm(x * 17, y * 17, 11) * 2 - 1;                        // 土くれの大きさのでこぼこ
+      n3[k] = hash(i, j, 21) * 2 - 1;                                 // 点ごとのざらつき
+      tone[k] = fbm(x * 3.1, y * 9.5, 31);                            // 横にのびる、土の層の色むら
+    }
+    const index = [];
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i; const b = a + 1; const c2 = a + nx; const d = c2 + 1;
+      if (hash(i, j, 41) < 0.5) index.push(a, b, d, a, d, c2); else index.push(a, b, c2, b, d, c2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    geo.boundingSphere = farSphere();
+    const mesh = new THREE.Mesh(geo, soilMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    mesh.onBeforeRender = (renderer, scene, camera) => {
+      camPos.setFromMatrixPosition(camera.matrixWorld); camRight.setFromMatrixColumn(camera.matrixWorld, 0); camUp.setFromMatrixColumn(camera.matrixWorld, 1); camKnown = true;
+    };
+    root.add(mesh);
+
+    let drying = false;
+    function rebuild() {
+      for (let g = 0; g < GC * ROWS; g++) { const c = g % GC; gDep[g] = depthOf(c === 0 || c === GC - 1 ? 'b' : 'f', shown.get(gId(c, (g - c) / GC)).a); }
+      for (let k = 0; k < n; k++) {
+        if (edge[k]) { zs[k] = 0; pos[k * 3 + 2] = BACK + 0.001; continue; }
+        const D = gDep[cell[k]]; const Dx = gDep[cellX[k]]; const Dy = gDep[cellY[k]]; const Dxy = gDep[cellXY[k]];
+        const Ex = mix2(D, Dx, 0.1); const Ey = mix2(D, Dy, 0.1); const C = mix4(D, Dx, Dy, Dxy, 0.1);
+        const a = wx[k]; const b = wy[k];
+        const d0 = D + (Ex - D) * a + (Ey - D) * b + (D - Ex - Ey + C) * a * b;
+        const rel = n1[k] * 0.2 + n2[k] * 0.12 + mark[k] * 0.1;
+        const d = Math.max(0, d0 * (1 + rel) + (n3[k] * 0.004 + n2[k] * 0.016 + mark[k] * 0.028) * sstep(0, 0.06, d0));
+        const relief = 0.004 + 0.011 * (0.5 + 0.5 * clamp(n2[k] * 0.8 + mark[k] * 0.5, -1, 1));     // 掘り切った所にも残る、地山の肌（矢板の裏より奥）
+        zs[k] = d0;
+        pos[k * 3 + 2] = cover[brow[k]] ? Math.min(BACK + relief + d, COVER_Z) : BACK + relief + d;
+      }
+      drying = false;
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const k = j * nx + i; const z = pos[k * 3 + 2];
+        // くぼみ・穴の中は暗く、出っ張りは明るく（まわりの高さとくらべる。影を落とさない設定でも、掘った形が分かるように）
+        const near = (pos[(j * nx + Math.max(0, i - 3)) * 3 + 2] + pos[(j * nx + Math.min(nx - 1, i + 3)) * 3 + 2] + pos[(Math.max(0, j - 3) * nx + i) * 3 + 2] + pos[(Math.min(ny - 2, j + 3) * nx + i) * 3 + 2]) * 0.25;
+        const far = (pos[(j * nx + Math.max(1, i - 8)) * 3 + 2] + pos[(j * nx + Math.min(nx - 2, i + 8)) * 3 + 2] + pos[(Math.max(0, j - 8) * nx + i) * 3 + 2] + pos[(Math.min(ny - 2, j + 8) * nx + i) * 3 + 2]) * 0.25;
+        const occl = Math.max(0, near - z) * 5 + Math.max(0, far - z) * 2.6;
+        const shade = edge[k] ? 0.6 : clamp(1 - occl, 0.5, 1) * (1 + clamp(z - near, 0, 0.03) * 3) * lerp(0.78, 1, sstep(0, 0.26, z - BACK));
+        // 掘りたては湿って濃い。浅く残った土・掘り切った肌も、奥の湿った土なので濃いめ
+        const w = Math.max(wet[k], 0.5 * (1 - sstep(0.03, 0.24, zs[k])));
+        if (wet[k] > damp[k] + 0.01) drying = true;
+        const t = tone[k]; const grain = 1 + n3[k] * 0.05;
+        const m = shade * grain;
+        col[k * 3] = lerp(lerp(0.84, 0.74, t), 0.47, w) * m;
+        col[k * 3 + 1] = lerp(lerp(0.7, 0.65, t), 0.36, w) * m;
+        col[k * 3 + 2] = lerp(lerp(0.52, 0.54, t), 0.26, w) * m;
+        const dz = z - BACK;
+        uv[k * 2] = (pos[k * 3] - dz * 0.6) / TILE; uv[k * 2 + 1] = (pos[k * 3 + 1] - dz * 0.6) / TILE;     // 奥行きも入れて、切り立った面で絵がのびすぎないようにする
+      }
+      geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; geo.attributes.uv.needsUpdate = true;
+      if (!FLAT) geo.computeVertexNormals();
+    }
+    // その区画の土が減った（増えた）：そこを湿った色にする
+    function wetCell(g, amount) { for (let k = 0; k < n; k++) if (cell[k] === g) { wet[k] = Math.max(wet[k], amount); damp[k] = Math.max(damp[k], 0.3); } }
+    // スコップ・つるはしの跡。(x, y) を中心に、刃の形にえぐれた肌を付ける
+    function gouge(x, y, tool) {
+      const rx = tool === 'tsuruhashi' ? 0.04 : tool === 'kaku' ? 0.1 : 0.085; const ry = tool === 'tsuruhashi' ? 0.06 : 0.11;
+      const lean = (Math.random() - 0.5) * 0.5; const ph = Math.random() * 6.283;
+      for (let k = 0; k < n; k++) {
+        const u0 = pos[k * 3] - x; const v0 = pos[k * 3 + 1] - y;
+        if (Math.abs(u0) > rx * 1.5 || Math.abs(v0) > ry * 1.5) continue;
+        const u = u0 + v0 * lean; const v = v0;
+        const q = (u * u) / (rx * rx) + (v * v) / (ry * ry);
+        if (q > 2.2) continue;
+        // まん中が深く、上のふちは切り立ち、ふちは少し盛り上がる。刃のすべった縦の筋も入る
+        const bowl = -Math.exp(-q * 1.6) + 0.45 * Math.exp(-(q - 1.3) * (q - 1.3) * 5) + 0.16 * Math.sin(u * 95 + ph) * Math.exp(-q);
+        const wgt = 1 - sstep(1.2, 2.2, q);
+        mark[k] = clamp(lerp(mark[k], bowl * 1.25 + (v > 0 ? 0.25 * sstep(0, ry, v) : 0), wgt * 0.85), -1.3, 1);
+        wet[k] = Math.max(wet[k], wgt); damp[k] = Math.max(damp[k], 0.3);
+      }
+    }
+    function dry(dt) { for (let k = 0; k < n; k++) if (wet[k] > damp[k]) wet[k] = Math.max(damp[k], wet[k] - dt / 16); }
+    // その (x, y) の、土の面の z（杭の間の外は null）
+    function surfaceZ(x, y) {
+      if (x < X0 || x > X1 || y < Y0 || y > Y1) return null;
+      const i = clamp(Math.round((x - X0) / (X1 - X0) * NX) + 1, 1, nx - 2); const j = clamp(Math.round((y - Y0) / (Y1 - Y0) * NY), 0, ny - 3);
+      return pos[(j * nx + i) * 3 + 2];
+    }
+    return { mesh, rebuild, wetCell, gouge, dry, surfaceZ, isDrying: () => drying };
+  })();
+
+  // ---- 杭に付いた土：フランジの表面にこびり付いた泥（pf）と、フランジの裏の溝に詰まった土（pg）。2本ぶんで1つ ----
+  const PILES = [{ p: 'A', cx: BAY.pileA, tip: TIP_A, dir: 1 }, { p: 'B', cx: BAY.pileB, tip: TIP_B, dir: -1 }];
+  const pIndex = new Map();
+  PILES.forEach((pl, pi) => ['face', 'groove'].forEach((kind, ki) => { for (let r = 0; r < ROWS; r++) pIndex.set(pileId(pl.p, kind, r), (pi * 2 + ki) * ROWS + r); }));
+  const pDep = new Float32Array(4 * ROWS);
+  const pWet = new Float32Array(4 * ROWS);
+  const pileSoil = (() => {
+    const NY = 38;
+    const gy = [Y0 - 0.012]; for (let j = 1; j < NY; j++) gy.push(Y0 + (Y1 - Y0) * j / NY); gy.push(Y1 - 0.006, Y1 + 0.002);
+    const ny = gy.length;
+    const P = []; const index = [];        // 点：{ x, y, base, r, n, w, groove, u, pat, nz, edge }
+    for (let pi = 0; pi < PILES.length; pi++) {
+      const pl = PILES[pi];
+      for (let ki = 0; ki < 2; ki++) {
+        const groove = ki === 1;
+        const cols = [];
+        if (!groove) { const N = 12; for (let k = 0; k <= N; k++) cols.push({ x: pl.cx - 0.15 + 0.3 * k / N, u: k / N, edge: k === 0 || k === N }); } else {
+          const N = 7; const xa = Math.min(pl.tip - pl.dir * 0.02, pl.tip + pl.dir * 0.12);
+          for (let k = 0; k <= N; k++) { const u = pl.dir > 0 ? k / N : 1 - k / N; cols.push({ x: xa + 0.14 * k / N, u, edge: u > 0.999 }); }   // u＝0 がフランジの裏、1 が杭の間の側
+        }
+        const start = P.length; const nc = cols.length;
+        for (let j = 0; j < ny; j++) for (let i = 0; i < nc; i++) {
+          const row = rowOf(gy[j]); const c = cols[i];
+          const jit = c.edge || j === 0 || j >= ny - 2 ? 0 : 1;
+          const x = c.x + jit * (hash(i + pi * 31, j, 51 + ki) - 0.5) * 0.008; const y = gy[j] + jit * (hash(i + pi * 31, j, 52 + ki) - 0.5) * 0.01;
+          P.push({
+            x, y, base: (pi * 2 + ki) * ROWS, r: row.r, n: row.n, w: row.w, groove, u: c.u, edge: c.edge || j === ny - 1,
+            pat: groove ? fbm(x * 21, y * 15, 61 + pi) : clamp(fbm(x * 19, y * 8.5, 71 + pi) * 1.5 - 0.25, 0, 1),     // 泥は、縦に垂れた形のむらで付く
+            nz: fbm(x * 37, y * 37, 81 + pi) * 2 - 1,
+          });
+        }
+        for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nc - 1; i++) {
+          const a = start + j * nc + i; const b = a + 1; const c2 = a + nc; const d = c2 + 1;
+          if (hash(i, j, 91 + ki) < 0.5) index.push(a, b, d, a, d, c2); else index.push(a, b, c2, b, d, c2);
+        }
+      }
+    }
+    const n = P.length;
+    const pos = new Float32Array(n * 3); const col = new Float32Array(n * 3); const uv = new Float32Array(n * 2);
+    for (let k = 0; k < n; k++) { pos[k * 3] = P[k].x; pos[k * 3 + 1] = P[k].y; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    geo.boundingSphere = farSphere();
+    const mesh = new THREE.Mesh(geo, soilMat);
     mesh.receiveShadow = true;
     root.add(mesh);
-    zones.set(id, { mesh, kind, cx: (r.x0 + r.x1) / 2, cy: (r.y0 + r.y1) / 2 });
-  }
-  function setZone(id) {
-    const z = zones.get(id); const a = Math.min(1.3, soil.amount(id));
-    const m = z.mesh;
-    m.visible = a > 0.03;
-    if (!m.visible) return;
-    let depth; let back;
-    if (z.kind === 'pf') { depth = 0.012 + 0.055 * a; back = WALL - 0.004; }           // フランジの表面に張り付いた土
-    else if (z.kind === 'pg') { depth = 0.04 + 0.085 * a; back = WALL - 0.1; }         // 溝に詰まった土
-    else if (z.kind === 'b') { depth = 0.05 + 0.3 * a; back = WALL - 0.1; }            // 杭ぎわに残った土
-    else { depth = 0.015 + 0.34 * a; back = WALL - 0.1; }                              // まだ掘っていない地山
-    m.scale.z = depth;
-    m.position.set(z.cx, z.cy, back + depth / 2);
-  }
-  for (const id of zones.keys()) setZone(id);
 
-  // ---- 矢板 ----
+    // 鋼の面に残る、薄い泥の跡（フランジの表面に貼る、透けた膜）。量が少ないほど薄い
+    const LV = ROWS + 2;
+    const sPos = new Float32Array(PILES.length * LV * 2 * 3); const sCol = new Float32Array(PILES.length * LV * 2 * 4); const sUv = new Float32Array(PILES.length * LV * 2 * 2);
+    const sIndex = [];
+    const levelY = (l) => (l === 0 ? Y1 : l === LV - 1 ? Y0 : Y1 - (l - 0.5) * ROW_H);
+    PILES.forEach((pl, pi) => {
+      for (let l = 0; l < LV; l++) for (let s = 0; s < 2; s++) {
+        const k = (pi * LV + l) * 2 + s; const x = pl.cx + (s ? 0.148 : -0.148); const y = levelY(l);
+        sPos[k * 3] = x; sPos[k * 3 + 1] = y; sPos[k * 3 + 2] = WALL + 0.0015;
+        sUv[k * 2] = s + pi * 0.37; sUv[k * 2 + 1] = (y - Y0) / 0.6;
+        sCol[k * 4] = 0.64; sCol[k * 4 + 1] = 0.51; sCol[k * 4 + 2] = 0.36; sCol[k * 4 + 3] = 0.8;
+      }
+      for (let l = 0; l < LV - 1; l++) { const a = (pi * LV + l) * 2; sIndex.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    });
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+    sGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 4));
+    sGeo.setAttribute('uv', new THREE.BufferAttribute(sUv, 2));
+    sGeo.setIndex(sIndex);
+    sGeo.computeVertexNormals();
+    sGeo.boundingSphere = farSphere();
+    const stain = new THREE.Mesh(sGeo, lambert(0xffffff, { alphaMap: mudSmearTexture(), vertexColors: true, transparent: true, depthWrite: false }));
+    stain.receiveShadow = true; stain.renderOrder = 1;
+    root.add(stain);
+
+    function rebuild() {
+      for (const [id, i] of pIndex) pDep[i] = depthOf(i % (2 * ROWS) < ROWS ? 'pf' : 'pg', shown.get(id).a);
+      for (let k = 0; k < n; k++) {
+        const v = P[k];
+        const D = pDep[v.base + v.r]; const Dn = pDep[v.base + v.n];
+        const d0 = lerp(D, mix2(D, Dn, v.groove ? 0.03 : 0.012), v.w);
+        const wetRow = lerp(pWet[v.base + v.r], pWet[v.base + v.n], v.w * 0.5);
+        let z; let cr; let cg; let cb;
+        if (!v.groove) {
+          // 泥：量が減ると、むらの濃い所だけが島のように残る
+          const cover = sstep(0.011, 0.04, d0); const th = 0.16 + 0.42 * (1 - cover);
+          const t = v.edge ? 0 : d0 * (0.45 + 0.95 * v.pat) * sstep(th, th + 0.2, v.pat) + (d0 > 0.004 ? v.nz * 0.002 : 0);
+          z = t > 0.0012 ? WALL + t : WALL - 0.006;                     // 無い所は、鋼の中に隠す
+          const dryness = sstep(0.014, 0.042, t) * (1 - wetRow * 0.8);  // 厚く残った所は表面が乾いて白っぽい。薄い所は濡れて濃い
+          const m = 0.9 + 0.18 * v.pat + v.nz * 0.05;
+          cr = lerp(0.44, 0.7, dryness) * m; cg = lerp(0.34, 0.57, dryness) * m; cb = lerp(0.24, 0.42, dryness) * m;
+        } else {
+          // 詰まった土：フランジの端のすぐ裏がいちばん厚く、杭の間の側へ薄くなる
+          const prof = v.u < 0.1 ? 0.6 : v.u <= 0.45 ? 1 : lerp(1, 0.12, sstep(0.45, 1, v.u));
+          const d = v.edge ? 0 : Math.max(0, d0 * prof * (0.86 + 0.34 * v.pat) + v.nz * 0.007 * sstep(0, 0.03, d0));
+          z = BACK + 0.001 + d;
+          if (v.u < 0.1) z = Math.min(z, WALL - 0.02);                  // フランジの裏に入っている分は、鋼より手前に出さない
+          if (cover[boardRowOf(v.y)]) z = Math.min(z, COVER_Z);
+          const m = (0.8 + 0.3 * v.pat + v.nz * 0.06) * (1 - wetRow * 0.25);
+          cr = 0.54 * m; cg = 0.43 * m; cb = 0.32 * m;
+        }
+        pos[k * 3 + 2] = z;
+        col[k * 3] = cr; col[k * 3 + 1] = cg; col[k * 3 + 2] = cb;
+        const dz = z - BACK;
+        uv[k * 2] = (v.x - dz * 0.6) / (TILE * 0.8); uv[k * 2 + 1] = (v.y - dz * 0.6) / (TILE * 0.8);
+      }
+      geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; geo.attributes.uv.needsUpdate = true;
+      if (!FLAT) geo.computeVertexNormals();
+      // 泥の跡の濃さ
+      PILES.forEach((pl, pi) => {
+        for (let l = 0; l < LV; l++) {
+          const r = clamp(l - 1, 0, ROWS - 1);
+          const a = Math.min(1.3, shown.get(pileId(pl.p, 'face', r)).a);
+          const alpha = l === 0 ? 0 : 0.36 + 0.6 * sstep(0, 0.45, a);     // いちばん上は、ぼかして消す
+          for (let s = 0; s < 2; s++) sCol[((pi * LV + l) * 2 + s) * 4 + 3] = alpha;
+        }
+      });
+      sGeo.attributes.color.needsUpdate = true;
+    }
+    return { mesh, stain, rebuild };
+  })();
+
+  ground.rebuild(); pileSoil.rebuild();
+  let groundDirty = false; let pileDirty = false; let colorTimer = 0;
+  function syncCover() {
+    for (let r = 0; r < cover.length; r++) { const on = fixedRows.has(r) || heldRow === r ? 1 : 0; if (cover[r] !== on) { cover[r] = on; groundDirty = true; pileDirty = true; } }
+  }
+  // 道具の先を当てる奥行き。その (x, y) の土の面。ただし、すぐ下（手前）の土に刃がもぐらない深さまで（杭の間の外は null）
+  function tipZ(x, y) {
+    const s0 = ground.surfaceZ(x, y);
+    if (s0 === null) return null;
+    let z = Math.max(s0, WALL - 0.085);
+    for (let i = 1; i <= 5; i++) { const s = ground.surfaceZ(x, y - 0.04 * i); if (s !== null) z = Math.max(z, s - 0.092 * i + 0.02); }     // 柄は、手前・下へ のびている
+    return z;
+  }
+  // 目から壁の (x, y) を見る線の上で、奥行き z の点（正面から見ているとき、道具の先を指の位置に合わせる）
+  const rayPoint = new THREE.Vector3();
+  function onRay(x, y, z) {
+    if (!camKnown || Math.abs(camPos.z - WALL) < 0.3) return rayPoint.set(x, y, z);
+    const t = (z - camPos.z) / (WALL - camPos.z);
+    return rayPoint.set(camPos.x + (x - camPos.x) * t, camPos.y + (y - camPos.y) * t, z);
+  }
+
+  // ================= 落ちる土 =================
+  // ---- 足もとにたまる土の山（低い。杭の間の前に、横に長く育つ）----
+  const HEAP = { x0: TIP_A - 0.32, x1: TIP_B + 0.32, n: 18, max: 0.062, ref: 2.2 };
+  const heapVol = new Float32Array(HEAP.n); const heapH = new Float32Array(HEAP.n);
+  const heapTop = (x) => {
+    const t = (x - HEAP.x0) / (HEAP.x1 - HEAP.x0) * HEAP.n - 0.5; const i = Math.floor(t); const f = t - i;
+    const a = heapH[clamp(i, 0, HEAP.n - 1)]; const b = heapH[clamp(i + 1, 0, HEAP.n - 1)];
+    return (a + (b - a) * f) * sstep(HEAP.x0, HEAP.x0 + 0.12, x) * (1 - sstep(HEAP.x1 - 0.12, HEAP.x1, x));
+  };
+  const heapProf = (u) => sstep(0, 0.14, u) * (1 - sstep(0.14, 0.46, u));        // 壁から14cmの所がいちばん高い（壁ぎわは低く、矢板の下を隠さない）
+  const floorAt = (x, z) => Y0 + heapTop(x) * heapProf(z - WALL);
+  const heap = (() => {
+    const NX = 36; const us = [-0.02, 0.03, 0.07, 0.11, 0.15, 0.2, 0.27, 0.36, 0.47];
+    const nx = NX + 1; const nz = us.length; const n = nx * nz;
+    const pos = new Float32Array(n * 3); const col = new Float32Array(n * 3); const uv = new Float32Array(n * 2);
+    const nh = new Float32Array(n);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i; const inner = i > 0 && i < nx - 1 && j > 0 && j < nz - 1;
+      const x = HEAP.x0 + (HEAP.x1 - HEAP.x0) * i / NX + (inner ? (hash(i, j, 101) - 0.5) * 0.02 : 0);
+      const z = WALL + us[j] + (inner ? (hash(i, j, 102) - 0.5) * 0.016 : 0);
+      pos[k * 3] = x; pos[k * 3 + 1] = Y0 - 0.01; pos[k * 3 + 2] = z;
+      uv[k * 2] = x / TILE; uv[k * 2 + 1] = z / TILE;
+      nh[k] = fbm(x * 14, z * 14, 111);
+    }
+    const index = [];
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i; const b = a + 1; const c2 = a + nx; const d = c2 + 1;
+      if (hash(i, j, 121) < 0.5) index.push(a, c2, d, a, d, b); else index.push(a, c2, b, b, c2, d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    geo.boundingSphere = farSphere();
+    const mesh = new THREE.Mesh(geo, soilMat);
+    mesh.receiveShadow = true; mesh.visible = false;
+    root.add(mesh);
+    function rebuild() {
+      let any = false;
+      for (let i = 0; i < HEAP.n; i++) { heapH[i] = HEAP.max * (1 - Math.exp(-heapVol[i] / HEAP.ref)); if (heapH[i] > 0.004) any = true; }
+      mesh.visible = any;
+      if (!any) return;
+      for (let k = 0; k < n; k++) {
+        const x = pos[k * 3]; const z = pos[k * 3 + 2];
+        const h = heapTop(x) * heapProf(z - WALL) * (0.62 + 0.76 * nh[k]);
+        pos[k * 3 + 1] = Y0 - 0.008 + h;                          // 山の無い所は、掘削底の下に隠す
+        const m = 0.78 + 0.34 * nh[k];
+        col[k * 3] = 0.66 * m; col[k * 3 + 1] = 0.54 * m; col[k * 3 + 2] = 0.41 * m;
+      }
+      geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true;
+      if (!FLAT) geo.computeVertexNormals();
+    }
+    return { mesh, rebuild };
+  })();
+  let heapDirty = false; let heapTimer = 0;
+  function addHeap(x, mass) {
+    if (mass <= 0) return;
+    const t = (x - HEAP.x0) / (HEAP.x1 - HEAP.x0) * HEAP.n; const i = Math.floor(t);
+    for (const [di, share] of [[-1, 0.22], [0, 0.56], [1, 0.22]]) { const b = i + di; if (b >= 0 && b < HEAP.n) heapVol[b] += mass * share; }
+    heapDirty = true;
+  }
+
+  // ---- 土くれ・土の薄い板（1つの形を、大きさと向きを変えて、まとめて描く）----
+  const CLODS = 96;
+  const clodMesh = new THREE.InstancedMesh(clodGeometry(), lambert(0xffffff, { map: dug.map }), CLODS);
+  clodMesh.castShadow = true; clodMesh.receiveShadow = true; clodMesh.visible = false;
+  clodMesh.boundingSphere = farSphere(); clodMesh.boundingSphere.radius = 3;
+  root.add(clodMesh);
+  const dummy = new THREE.Object3D(); const tint = new THREE.Color();
+  // 状態：0＝無し、1＝落ちている、2＝止まった、3＝スコップの刃にのっている
+  const clods = [];
+  for (let i = 0; i < CLODS; i++) {
+    clods.push({ s: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, sx: 0, sy: 0, sz: 0, slide: 0, wait: 0, hit: 0, mass: 0, flat: false, lx: 0, ly: 0, lz: 0 });
+    dummy.scale.set(0, 0, 0); dummy.updateMatrix(); clodMesh.setMatrixAt(i, dummy.matrix); clodMesh.setColorAt(i, tint.setRGB(1, 1, 1));
+  }
+  let clodNext = 0; let clodMoved = false;
+  function putClod(i) {
+    const c = clods[i];
+    dummy.position.set(c.x, c.y, c.z); dummy.rotation.set(c.rx, c.ry, c.rz);
+    if (c.wait > 0) dummy.scale.set(0, 0, 0); else dummy.scale.set(c.sx, c.sy, c.sz);
+    dummy.updateMatrix(); clodMesh.setMatrixAt(i, dummy.matrix); clodMoved = true;
+  }
+  // 土くれを1つ出す。o：{ x, y, z, vx, vy, vz, size（直径）, flat（薄い板）, slide（面をすべる秒）, wait（出るまでの秒）, mass, tone（色の濃さ）, carried }
+  function spawnClod(o) {
+    let i = clodNext; let tries = 0;
+    while (clods[i].s === 3 && tries++ < CLODS) i = (i + 1) % CLODS;
+    clodNext = (i + 1) % CLODS;
+    const c = clods[i];
+    if (c.s === 1) addHeap(c.x, c.mass);                  // まだ落ちている途中の物を使い回すときは、その分を山へ
+    const R = Math.random;
+    c.s = o.carried ? 3 : 1; c.x = o.x; c.y = o.y; c.z = o.z; c.vx = o.vx || 0; c.vy = o.vy || 0; c.vz = o.vz || 0;
+    c.flat = !!o.flat; c.slide = o.slide || 0; c.wait = o.wait || 0; c.hit = 0; c.mass = o.mass || 0;
+    if (c.flat) {       // 薄い板：はじめは面に張り付いた向き
+      c.sx = o.size * (0.7 + R() * 0.6); c.sy = o.size * (0.9 + R() * 0.8); c.sz = 0.007 + R() * 0.008;
+      c.rx = (R() - 0.5) * 0.2; c.ry = (R() - 0.5) * 0.2; c.rz = (R() - 0.5) * 1.4;
+      c.wx = 2.5 + R() * 5; c.wy = (R() - 0.5) * 3; c.wz = (R() - 0.5) * 3;
+    } else {
+      c.sx = o.size * (0.75 + R() * 0.6); c.sy = o.size * (0.6 + R() * 0.55); c.sz = o.size * (0.7 + R() * 0.6);
+      c.rx = R() * 6.283; c.ry = R() * 6.283; c.rz = R() * 6.283;
+      const spin = o.spin === undefined ? 9 : o.spin;
+      c.wx = (R() - 0.5) * spin * 2; c.wy = (R() - 0.5) * spin; c.wz = (R() - 0.5) * spin * 2;
+    }
+    if (o.carried) { c.lx = o.lx; c.ly = o.ly; c.lz = o.lz; }
+    const t = (o.tone === undefined ? 0.7 : o.tone) * (0.9 + R() * 0.24);
+    clodMesh.setColorAt(i, tint.setRGB(t, t * 0.84, t * 0.66)); clodMesh.instanceColor.needsUpdate = true;
+    clodMesh.visible = true;
+    putClod(i);
+    return c;
+  }
+
+  // ---- 土ぼこり（半透明の丸を、少しだけ）----
+  const PUFFS = 14;
+  const puffs = [];
+  const dPos = new Float32Array(PUFFS * 12); const dCol = new Float32Array(PUFFS * 16); const dUv = new Float32Array(PUFFS * 8); const dIndex = [];
+  for (let i = 0; i < PUFFS; i++) {
+    puffs.push({ life: 0, age: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r0: 0, r1: 0, a: 0 });
+    dUv.set([0, 0, 1, 0, 1, 1, 0, 1], i * 8); dIndex.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    for (let v = 0; v < 4; v++) dCol.set([0.86, 0.78, 0.66, 0], (i * 4 + v) * 4);
+  }
+  const dGeo = new THREE.BufferGeometry();
+  dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+  dGeo.setAttribute('color', new THREE.BufferAttribute(dCol, 4));
+  dGeo.setAttribute('uv', new THREE.BufferAttribute(dUv, 2));
+  dGeo.setIndex(dIndex);
+  dGeo.boundingSphere = farSphere();
+  const dustMesh = new THREE.Mesh(dGeo, new THREE.MeshBasicMaterial({ map: dustTexture(), vertexColors: true, transparent: true, depthWrite: false }));
+  dustMesh.visible = false; dustMesh.renderOrder = 2;
+  root.add(dustMesh);
+  let puffNext = 0;
+  function puff(x, y, z, size, alpha) {
+    const p = puffs[puffNext]; puffNext = (puffNext + 1) % PUFFS;
+    p.life = 0.55 + Math.random() * 0.35; p.age = 0; p.x = x; p.y = y; p.z = z;
+    p.vx = (Math.random() - 0.5) * 0.12; p.vy = 0.04 + Math.random() * 0.1; p.vz = 0.05 + Math.random() * 0.1;
+    p.r0 = size * 0.45; p.r1 = size * (1 + Math.random() * 0.5); p.a = alpha;
+    dustMesh.visible = true;
+  }
+
+  // ================= 矢板 =================
   function makeBoard(length) {
     const geo = new THREE.BoxGeometry(length, BOARD_H - 0.006, 0.06);
     const uv = geo.attributes.uv;
@@ -182,43 +614,131 @@ export function createWorkView(soil, toolModels = new Map()) {
   }
   const HANDLE = new THREE.Vector3();                                // 柄がのびる向き（当てた所から、自分の手元へ）
   const GRIP = new THREE.Vector3(VIEW.cx + 0.12, VIEW.cy - 0.72, WALL + 1.15);   // 自分の手元（画面の下の真ん中あたり）
-  const quat = new THREE.Quaternion();
+  const quat = new THREE.Quaternion(); const quat2 = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0);
+  const AXIS = new THREE.Vector3(); const V = new THREE.Vector3(); const E = new THREE.Euler();
   let swingT = 0;
+  // スコップ・つるはし・突き棒を1回入れる動き。{ id, x, y, z, t, dur, excav（土を掘り出した）, fresh（この回が始まったばかり）, burst, loaded, released }
   let flash = null;
+  const cur = { id: null, held: false, side: false };     // setTool で最後に言われた道具
+  let scrapeAcc = 0; let crumbAcc = 0; let dustAcc = 0;
   // 巻き尺のテープ
   const tape = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, 0.004), lambert(0xf2c21a));
   tape.visible = false; root.add(tape);
 
-  // ---- 落ちる土くれ ----
-  const crumbs = [];
-  const crumbGeo = new THREE.BoxGeometry(0.03, 0.03, 0.03);
-  for (let i = 0; i < 28; i++) { const m = new THREE.Mesh(crumbGeo, SOIL.b); m.visible = false; root.add(m); crumbs.push({ m, vx: 0, vy: 0, vz: 0, life: 0 }); }
-  let crumbNext = 0;
+  const T_IN = 0.09; const T_PRY = 0.23; const T_DROP = 0.3;     // 差し込む → こじる → 土をのせて引く（途中で土が落ちる）
+  // 刃にのった土を放す（落ちはじめる）
+  function releaseLoad() {
+    for (const c of clods) {
+      if (c.s !== 3) continue;
+      c.s = 1; c.vx += (Math.random() - 0.5) * 0.5; c.vy += -0.2 + Math.random() * 0.5; c.vz += 0.15 + Math.random() * 0.45;
+    }
+  }
+  // 掘った土が出る：面からくずれる小さな土くれと、刃にのる塊
+  function burst(f) {
+    const b = f.burst; const R = Math.random;
+    const big = f.id === 'tsuruhashi' ? 0 : 3;
+    const small = clamp(Math.round(3 + b.amount * 3.5), 4, 8);
+    const each = b.amount / (big * 3 + small);
+    for (let i = 0; i < small; i++) {
+      const x = f.x + (R() - 0.5) * 0.16; const y = f.y + (R() - 0.35) * 0.12;
+      spawnClod({ x, y, z: f.z + 0.01 + R() * 0.04, vx: (R() - 0.5) * 1.1, vy: 0.1 + R() * 1.1, vz: 0.35 + R() * 1.0, size: 0.016 + R() * R() * 0.04, wait: R() * 0.07, mass: each, tone: 0.58 + R() * 0.2 });
+    }
+    for (let i = 0; i < big; i++) {
+      const size = 0.04 + R() * 0.035;
+      spawnClod({ x: f.x, y: f.y, z: f.z, size, carried: true, lx: (i - 1) * 0.055 + (R() - 0.5) * 0.02, ly: 0.07 + R() * 0.11, lz: -(0.012 + size * 0.28), mass: each * 3, tone: 0.58 + R() * 0.14, spin: 5 });
+    }
+    puff(f.x, f.y, f.z + 0.06, 0.16, 0.2);
+    if (b.amount > 0.6) puff(f.x + (R() - 0.5) * 0.1, f.y - 0.04, f.z + 0.1, 0.2, 0.15);
+    ground.gouge(f.x, f.y, f.id); groundDirty = true;
+    f.loaded = true;
+  }
+  // 1回入れる動きの、今の姿勢
+  function poseFlash(dt) {
+    const f = flash; const g = tools[f.id];
+    if (!g) return;
+    g.visible = true;
+    HANDLE.set(GRIP.x - f.x, GRIP.y - f.y, GRIP.z - WALL).normalize();
+    quat.setFromUnitVectors(UP, HANDLE);
+    let along; let pry = 0; let roll = 0; let drop = 0;
+    const t = f.t;
+    if (!f.excav) {                                        // 入れて、戻すだけ（裏込め・突き固め・空振り）
+      const s = t / f.dur;
+      along = s < 0.32 ? lerp(0.15, 0, sstep(0, 0.32, s)) : lerp(0, 0.12, sstep(0.45, 1, s));
+    } else if (t < T_IN) {
+      const s = t / T_IN; along = lerp(0.2, -0.06, 1 - (1 - s) * (1 - s));
+    } else if (t < T_PRY) {
+      const s = (t - T_IN) / (T_PRY - T_IN); along = lerp(-0.06, -0.02, s); pry = 0.26 * sstep(0, 1, s);
+    } else {
+      const s = clamp((t - T_PRY) / (f.dur - T_PRY), 0, 1);
+      along = lerp(-0.02, 0.24, s * s); pry = 0.26 - 0.1 * s; roll = 0.75 * sstep(0.3, 1, s); drop = 0.05 * s;
+    }
+    if (pry) { AXIS.set(-HANDLE.y, HANDLE.x, 0).normalize(); quat2.setFromAxisAngle(AXIS, f.id === 'tsuruhashi' ? pry * 0.5 : pry); quat.premultiply(quat2); }   // 柄を下げて、刃先で土を起こす
+    if (roll) { quat2.setFromAxisAngle(UP, roll * (f.x < MID ? 1 : -1)); quat.multiply(quat2); }                                                              // 刃を傾けて、のった土を落とす
+    g.quaternion.copy(quat);
+    V.set(0, 1, 0).applyQuaternion(quat);
+    g.position.set(f.x + V.x * along, f.y + V.y * along - drop, f.z + V.z * along);
+    // 刃にのっている土
+    for (let i = 0; i < CLODS; i++) {
+      const c = clods[i];
+      if (c.s !== 3) continue;
+      V.set(c.lx, c.ly, c.lz).applyQuaternion(quat).add(g.position);
+      if (dt > 0) { c.vx = clamp((V.x - c.x) / dt * 0.6, -1.5, 1.5); c.vy = clamp((V.y - c.y) / dt * 0.6, -1.5, 1.5); c.vz = clamp((V.z - c.z) / dt * 0.6, -1.5, 1.5); }   // 放したときの勢い
+      c.x = V.x; c.y = V.y; c.z = V.z;
+      E.setFromQuaternion(quat); c.rx = E.x + c.lx * 9; c.ry = E.y + c.ly * 7; c.rz = E.z;
+      putClod(i);
+    }
+  }
 
   const view = {
     root,
-    syncSoil() { for (const id of soil.consumeChanged()) setZone(id); },
+    syncSoil() {
+      const list = soil.consumeChanged();
+      if (!list.length) return;
+      const scooped = flash && flash.fresh && flash.excav;     // いまスコップを入れた：見た目は、こじるまで待つ
+      for (const id of list) {
+        const s = shown.get(id);
+        if (!s) continue;
+        if (scooped) s.hold = T_IN + 0.02;
+        chasing.add(id);
+      }
+    },
 
     // 手に持つ道具を、壁の (x, y) に当てて見せる。point が null なら隠す。busy＝使っている最中
     setTool(id, point, busy, dt) {
-      if (flash) { flash.t -= dt; if (flash.t <= 0) flash = null; }
-      if (flash && !point) { id = flash.id; point = flash.point; busy = true; }
-      for (const [k, g] of Object.entries(tools)) g.visible = k === id && !!point;
+      cur.id = id; cur.held = !!point; cur.side = !!point && point.z !== undefined;
+      const flashOn = !!flash && !point;
+      for (const [k, g] of Object.entries(tools)) g.visible = (k === id && !!point) || (flashOn && k === flash.id);
       if (!tools[id] || !point) return;
       const g = tools[id];
-      swingT += dt * (busy ? 14 : 0);
-      const wob = busy ? Math.sin(swingT) * 0.03 : 0;
       HANDLE.set(GRIP.x - point.x, GRIP.y - point.y, GRIP.z - WALL).normalize();
       quat.setFromUnitVectors(UP, HANDLE);
       g.quaternion.copy(quat);
+      if (id === 'dobera') {
+        // 刃先を土（泥）の面に当て、下へ押してそぐ → 戻す、をくり返す
+        swingT += dt * (busy ? 12.5 : 0);
+        let push = 0; let down = 0;
+        if (busy) { const ph = (swingT / 6.283) % 1; const st = ph < 0.7 ? sstep(0, 0.7, ph) : 1 - sstep(0.7, 1, ph); down = 0.03 - 0.07 * st; push = -0.012 * Math.sin(ph * 6.283); }
+        if (point.z === undefined) {
+          const s = tipZ(point.x, point.y);
+          const p = onRay(point.x, point.y + down, s === null ? WALL + 0.012 : s + 0.004);
+          g.position.set(p.x + HANDLE.x * push, p.y + HANDLE.y * push, p.z + HANDLE.z * push);
+        } else g.position.set(point.x + HANDLE.x * push, point.y + down + HANDLE.y * push, point.z + 0.02 + HANDLE.z * push);
+        return;
+      }
+      swingT += dt * (busy ? 14 : 0);
+      const wob = busy ? Math.sin(swingT) * 0.03 : 0;
       const lift = id === 'kakeya' || id === 'hammer' ? 0.12 : 0.02;
       g.position.set(point.x + HANDLE.x * wob, point.y + HANDLE.y * wob + (id === 'kakeya' || id === 'hammer' ? -0.02 : 0), (point.z === undefined ? WALL : point.z) + lift + HANDLE.z * wob);
     },
     // 掛矢・ハンマーを振った（1回）
     strike() { swingT += 1; },
-    // スコップ・つるはしを1回入れた：その場所に道具を少しの間見せる
-    dig(id, point) { flash = { id, point, t: 0.28 }; },
+    // スコップ・つるはしを1回入れた：その場所に道具を入れる動きを見せる
+    dig(id, point) {
+      releaseLoad();
+      if (flash && tools[flash.id]) tools[flash.id].visible = false;
+      flash = { id, x: point.x, y: point.y, z: WALL + 0.02, t: 0, dur: 0.3, excav: false, fresh: true, burst: null, loaded: false, released: false };
+    },
 
     setTape(y) {
       tape.visible = y !== null;
@@ -226,13 +746,53 @@ export function createWorkView(soil, toolModels = new Map()) {
       tape.scale.x = TIP_B - TIP_A; tape.position.set(MID, y, WALL + 0.02);
     },
 
+    // 土が落ちた。(x, y)：壁の上の位置、amount：落ちた量
     crumble(x, y, amount) {
-      const n = Math.min(3, Math.ceil(amount * 30));
-      for (let i = 0; i < n; i++) {
-        const c = crumbs[crumbNext]; crumbNext = (crumbNext + 1) % crumbs.length;
-        c.m.visible = true; c.m.position.set(x + (Math.random() - 0.5) * 0.08, y + (Math.random() - 0.5) * 0.05, WALL + 0.06 + Math.random() * 0.1);
-        c.vx = (Math.random() - 0.5) * 0.5; c.vy = 0.3 * Math.random(); c.vz = 0.3 + Math.random() * 0.5; c.life = 1.2;
+      const R = Math.random;
+      if (flash && flash.fresh) {
+        // スコップ・つるはしで掘った：土の面まで刃を入れ、こじった時に土を出す
+        const s = tipZ(x, y);
+        const p = onRay(x, y, s === null ? WALL + 0.02 : s);
+        flash.x = p.x; flash.y = p.y; flash.z = p.z;
+        flash.excav = true; flash.dur = 0.42; flash.burst = { amount };
+        return;
       }
+      // どべらでそいだ
+      scrapeAcc += amount; crumbAcc += amount; dustAcc += amount;
+      const dir = x < MID ? 1 : -1;
+      const onFlange = Math.abs(x - BAY.pileA) < BAY.flange / 2 + 0.02 || Math.abs(x - BAY.pileB) < BAY.flange / 2 + 0.02;
+      if (cur.side) {
+        // 溝の土：詰まった土が、かたまりで杭の間の側へこぼれ落ちる
+        while (scrapeAcc > 0.05) {
+          scrapeAcc -= 0.05;
+          spawnClod({ x: x + dir * (0.02 + R() * 0.07), y: y + (R() - 0.5) * 0.06, z: WALL - 0.085 + R() * 0.07, vx: dir * (0.15 + R() * 0.5), vy: -0.1 + R() * 0.5, vz: 0.1 + R() * 0.45, size: 0.018 + R() * R() * 0.04, mass: 0.05, tone: 0.44 + R() * 0.12, spin: 7 });
+        }
+        if (dustAcc > 0.5) { dustAcc = 0; puff(x + dir * 0.08, y, WALL - 0.02, 0.12, 0.14); }
+        return;
+      }
+      if (onFlange) {
+        // フランジの泥：薄い板になってはがれ、面をすべってから落ちる。細かいかけらも少し
+        while (scrapeAcc > 0.06) {
+          scrapeAcc -= 0.06;
+          spawnClod({ x: x + (R() - 0.5) * 0.1, y: y - 0.015 + (R() - 0.5) * 0.05, z: WALL + 0.045 + R() * 0.015, vx: (R() - 0.5) * 0.2, vy: -0.1 - R() * 0.25, vz: 0.03, size: 0.04 + R() * 0.045, flat: true, slide: 0.1 + R() * 0.16, mass: 0.045, tone: 0.5 + R() * 0.16 });
+        }
+        while (crumbAcc > 0.045) {
+          crumbAcc -= 0.045;
+          spawnClod({ x: x + (R() - 0.5) * 0.1, y: y + (R() - 0.5) * 0.04, z: WALL + 0.02 + R() * 0.02, vx: (R() - 0.5) * 0.5, vy: -0.1 + R() * 0.5, vz: 0.15 + R() * 0.4, size: 0.008 + R() * 0.012, mass: 0.015, tone: 0.44 + R() * 0.14 });
+        }
+        if (dustAcc > 0.7) { dustAcc = 0; puff(x, y - 0.03, WALL + 0.06, 0.1, 0.1); }
+        return;
+      }
+      // 地山・杭ぎわの土をどべらでこすった：細かい土くれがぽろぽろ落ちる
+      scrapeAcc = 0;
+      const s = ground.surfaceZ(x, y);
+      const p = onRay(x, y, s === null ? WALL + 0.02 : s + 0.01);
+      const px = p.x; const py = p.y; const pz = p.z;
+      while (crumbAcc > 0.022) {
+        crumbAcc -= 0.022;
+        spawnClod({ x: px + (R() - 0.5) * 0.09, y: py + (R() - 0.5) * 0.05, z: pz + R() * 0.02, vx: (R() - 0.5) * 0.5, vy: -0.1 + R() * 0.5, vz: 0.15 + R() * 0.45, size: 0.01 + R() * R() * 0.028, mass: 0.022, tone: 0.5 + R() * 0.16 });
+      }
+      if (dustAcc > 0.35) { dustAcc = 0; puff(px, py, pz + 0.04, 0.1, 0.12); }
     },
 
     showSpare(count) { spare.forEach((m, i) => { m.visible = i < count; }); },
@@ -259,9 +819,10 @@ export function createWorkView(soil, toolModels = new Map()) {
       const dx = Math.cos(roll) * Math.cos(ang); const dy = -Math.sin(roll); const dz = Math.cos(roll) * Math.sin(ang);
       held.rotation.set(0, -ang, -roll, 'YZX');
       held.position.set(lx + dx * length / 2, y + dy * length / 2, lz + dz * length / 2);
+      heldRow = fit.phase === 'grip' || fit.phase === 'tilt' || fit.phase === 'swing' ? -1 : row; syncCover();
       return { left: lx, right: lx + length, y, z: lz };
     },
-    hideFit() { if (held) held.visible = false; },
+    hideFit() { if (held) held.visible = false; heldRow = -1; syncCover(); },
     // はめ終わった矢板として残す
     fixBoard(row, length, offset, gapAbove, tilt = 0) {
       const m = makeBoard(length);
@@ -269,6 +830,7 @@ export function createWorkView(soil, toolModels = new Map()) {
       m.rotation.z = Math.asin(tilt / length);
       root.add(m); fixed.push(m);
       if (held) held.visible = false;
+      fixedRows.add(row); heldRow = -1; syncCover();
     },
     // 入れた矢板とくさびを全部外す（入れ直し）
     clearBoards() {
@@ -279,6 +841,7 @@ export function createWorkView(soil, toolModels = new Map()) {
       nailMeshes.length = 0;
       for (const side of ['left', 'right']) battens[side].visible = false;
       if (held) held.visible = false;
+      fixedRows.clear(); heldRow = -1; syncCover();
     },
 
     // 矢板を持っている手（ts：矢板の上の位置 0〜1 の並び）。null で消す
@@ -319,11 +882,104 @@ export function createWorkView(soil, toolModels = new Map()) {
     oldWedgePoint: (side) => ({ x: side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, y: BAY.top + BOARD_H * 0.55 }),
 
     update(dt) {
-      for (const c of crumbs) {
-        if (c.life <= 0) continue;
-        c.life -= dt; c.vy -= 5.5 * dt;
-        c.m.position.x += c.vx * dt; c.m.position.y += c.vy * dt; c.m.position.z += c.vz * dt;
-        if (c.life <= 0 || c.m.position.y < BAY.bottom + 0.02) { c.life = 0; c.m.visible = false; }
+      // ---- スコップを1回入れる動き ----
+      if (flash) {
+        const f = flash;
+        f.fresh = false;
+        f.t += dt;
+        if (f.excav && !f.loaded && f.t >= T_IN + 0.02) burst(f);
+        if (f.excav && !f.released && f.t >= T_DROP) { f.released = true; releaseLoad(); }
+        if (f.t >= f.dur) {
+          releaseLoad();
+          if (tools[f.id] && !(cur.held && cur.id === f.id)) tools[f.id].visible = false;
+          flash = null;
+        } else if (!cur.held) poseFlash(dt);
+      }
+
+      // ---- 見せている土の量を、本当の量へ寄せる ----
+      if (chasing.size) {
+        for (const id of chasing) {
+          const s = shown.get(id); const want = soil.amount(id);
+          if (s.hold > 0) { s.hold -= dt; continue; }
+          const before = s.a;
+          const step = 7 * dt;
+          s.a = Math.abs(want - s.a) <= step ? want : s.a + Math.sign(want - s.a) * step;
+          if (s.a === want) chasing.delete(id);
+          if (gIndex.has(id)) { groundDirty = true; ground.wetCell(gIndex.get(id), s.a < before ? 1 : 0.7); } else { pileDirty = true; if (s.a < before) pWet[pIndex.get(id)] = 1; }
+        }
+      }
+      // 掘りたての湿った色は、時間がたつと乾いて薄くなる（色は、ときどき塗り直す）
+      colorTimer -= dt;
+      if (colorTimer <= 0) {
+        colorTimer = 0.25;
+        if (ground.isDrying()) { ground.dry(0.25); groundDirty = true; }
+        for (let i = 0; i < pWet.length; i++) if (pWet[i] > 0) { pWet[i] = Math.max(0, pWet[i] - 0.25 / 10); pileDirty = true; }
+      }
+      if (groundDirty) { groundDirty = false; ground.rebuild(); }
+      if (pileDirty) { pileDirty = false; pileSoil.rebuild(); }
+
+      // ---- 落ちる土くれ ----
+      for (let i = 0; i < CLODS; i++) {
+        const c = clods[i];
+        if (c.s !== 1) continue;
+        if (c.wait > 0) { c.wait -= dt; if (c.wait <= 0) putClod(i); continue; }
+        if (c.slide > 0) {             // はがれた板：しばらくは面にそってずり落ちる
+          c.slide -= dt; c.vy -= 3.2 * dt; c.rx += c.wx * dt * 0.25;
+          if (c.slide <= 0) { c.vz += 0.2 + Math.random() * 0.4; c.vx += (Math.random() - 0.5) * 0.3; }
+        } else {
+          c.vy -= G * dt;
+          c.rx += c.wx * dt; c.ry += c.wy * dt; c.rz += c.wz * dt;
+        }
+        c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+        const half = (c.flat ? c.sz : Math.min(c.sx, c.sy, c.sz)) * 0.4;
+        const floor = floorAt(c.x, c.z) + half;
+        if (c.y <= floor && c.vy < 0) {
+          c.y = floor;
+          if (!c.hit && c.vy < -1.1) {
+            // 掘削底で1回はねる
+            c.hit = 1; c.vy *= -(0.16 + Math.random() * 0.14); c.vx = c.vx * 0.45 + (Math.random() - 0.5) * 0.25; c.vz = c.vz * 0.4 + (Math.random() - 0.3) * 0.2;
+            c.wx *= 0.5; c.wy *= 0.5; c.wz *= 0.5;
+            if (c.sx > 0.045 && Math.random() < 0.5) puff(c.x, c.y + 0.02, c.z, 0.1, 0.1);
+          } else {
+            // 止まる。薄い板は寝かせる。たまった分だけ、山が育つ
+            c.s = 2;
+            if (c.flat) { c.rx = Math.PI / 2 + (Math.random() - 0.5) * 0.3; c.rz = (Math.random() - 0.5) * 0.3; }
+            addHeap(c.x, c.mass);
+          }
+        }
+        putClod(i);
+      }
+      if (clodMoved) { clodMoved = false; clodMesh.instanceMatrix.needsUpdate = true; }
+
+      // ---- たまった土の山 ----
+      heapTimer -= dt;
+      if (heapDirty && heapTimer <= 0) { heapDirty = false; heapTimer = 0.12; heap.rebuild(); }
+
+      // ---- 土ぼこり ----
+      if (dustMesh.visible) {
+        let alive = false;
+        for (let i = 0; i < PUFFS; i++) {
+          const p = puffs[i];
+          let r = 0; let a = 0;
+          if (p.life > 0) {
+            p.age += dt;
+            if (p.age >= p.life) p.life = 0;
+            else {
+              alive = true;
+              const s = p.age / p.life;
+              p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+              r = lerp(p.r0, p.r1, 1 - (1 - s) * (1 - s)); a = p.a * Math.min(1, s * 7) * (1 - s) * (1 - s);
+            }
+          }
+          for (let v = 0; v < 4; v++) {
+            const sx = v === 0 || v === 3 ? -r : r; const sy = v < 2 ? -r : r;
+            const k = (i * 4 + v) * 3;
+            dPos[k] = p.x + camRight.x * sx + camUp.x * sy; dPos[k + 1] = p.y + camRight.y * sx + camUp.y * sy; dPos[k + 2] = p.z + camRight.z * sx + camUp.z * sy;
+            dCol[(i * 4 + v) * 4 + 3] = a;
+          }
+        }
+        dGeo.attributes.position.needsUpdate = true; dGeo.attributes.color.needsUpdate = true;
+        if (!alive) dustMesh.visible = false;
       }
     },
     constants: { TIP_A, TIP_B, MID, WALL, HOLD_Z },

@@ -19,6 +19,8 @@ import { createCutView, CUT_VIEW, STANCE_VIEW } from './cutview.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
 import { createSound } from './sound.js';
+import { createLevelJob } from './job2.js';
+import { createPumpJob } from './job3.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
@@ -48,6 +50,22 @@ const DEPTHS = ['deep', 'ok', 'shallow'];
 const VAN_LENGTH = 4.7;                          // バンの全長（m）
 const VAN_DOOR_OPEN = -1.5;                      // バックドアを上へ開ききったときの rotation.x
 const BOSS_RUN = 7;                             // 元請けが走ってくる距離（m）
+// 相番者が、円陣のあとで行く持ち場。作業③は、掘削の西の縁（ホースと電工ドラムの所）
+const MATE_HOME = { job1: PARTNER_HOME, job2: PARTNER_HOME, job3: { x: 2.3, z: 4.9 } };
+const PARTNER_ROUTE = {
+  job1: PARTNER_PATH, job2: PARTNER_PATH,
+  job3: [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.5 }, { x: -2.0, z: 6.5 }, { x: -2.0, z: 5.0 }, MATE_HOME.job3],
+};
+// 相番者が、持ち場から分電盤へ行く道（帰りは逆にたどる）。安全通路の口を通る
+const PANEL_ROUTE = {
+  job1: [PANEL_SPOT], job2: [PANEL_SPOT],
+  job3: [{ x: -2.0, z: 5.0 }, { x: -2.0, z: 6.5 }, { x: 6.5, z: 6.5 }, { x: 6.5, z: 7.6 }, PANEL_SPOT],
+};
+// 円陣のあと、ほかの作業員が行く持ち場（安全通路を通って行く）。pose：着いてからの腕の形
+const CREW_WORK = [
+  { id: 'crew1', path: [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.5 }, { x: 6.5, z: 6.5 }, { x: 6.5, z: 7.6 }, { x: 3.5, z: 10.6 }, { x: -4.0, z: 10.9 }], facing: Math.PI, pose: 'work' },   // H形鋼の置き場で、資材の片付け
+  { id: 'crew2', path: [{ x: -11.5, z: -3.95 }], facing: -Math.PI / 2, pose: 'raise' },                                                                                               // 車両通路のわきで、ダンプの誘導
+];
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const mm = (m) => Math.round(m * 1000);
@@ -77,7 +95,10 @@ async function boot() {
   let cutLength = 0;               // 切り終えた矢板の長さ
   let boardLength = 0;
   let powered = false;             // 電工ドラムが分電盤につながっているか
-  let mode = 'walk';               // 'tbm'（朝の円陣）｜'walk'｜'work'（杭の間）｜'cut'（作業台）
+  let mode = 'walk';               // 'tbm'（朝の円陣）｜'walk'｜'work'（杭の間）｜'cut'（作業台）｜'jobview'（作業②・③の、決まった視点の画面）
+  let job = 'job1';                // 選んだ作業
+  let J = null;                    // 作業②・③のつなぎ役（job2.js / job3.js）。作業①のときは null
+  const spent = [];                // 倉庫から持って行って、現場に据えた・使い切った道具（持ち物からは外す）
   const walker = createWalker(START);
   // 縦桟木（左右に当てたか）、1次分の最下段への釘止め、1次分の緩んだくさび
   const batten = createBattens(BOARDS_TOTAL);      // 縦桟木（3枚とも入れ終わってから止める）
@@ -90,6 +111,7 @@ async function boot() {
   const mateClose = () => !mate.follow && !mate.task && mate.path.length === 0 && zoneOf(walker.pos.x, walker.pos.z) === 'ground' && surfaceY(mate.x, mate.z) === 0 && Math.hypot(walker.pos.x - mate.x, walker.pos.z - mate.z) < REACH;
   // いまいる作業場所（そこに置いてある道具が使える）
   function placeNow() {
+    if (J) return null;
     if (mode === 'cut') return 'bench';
     if (mode === 'work') return 'bay';
     const near = nearest(walker.pos);
@@ -98,7 +120,8 @@ async function boot() {
   }
   // その道具が手元にあるか（身に着けている、持っている、または、いまいる作業場所に置いてある）
   const hasTool = (id) => { const p = placeNow(); return worn.includes(id) || inventory.has(id) || (!!p && stash[p].includes(id)); };
-  const allTaken = () => [...new Set([...inventory.list(), ...stash.bench, ...stash.bay])];
+  const allTaken = () => [...new Set([...inventory.list(), ...stash.bench, ...stash.bay, ...spent])];
+  const consume = (id) => { if (inventory.has(id)) { inventory.remove(id); spent.push(id); } };
   const heavy = () => inventory.list().length > CARRY_MAX;
 
   const flow = createFlow({
@@ -109,6 +132,7 @@ async function boot() {
     wedges: () => (fit ? fit.wedges() : 0),
     nailed: () => batten.done(),
     checked: () => checks.size === T.CHECKS.length,
+    jobDone: () => !!J && J.done(),
   });
   soil.setLimit(2);                               // はじめは、矢板1枚分（2段）だけ掘ってよい
   const scene = createScene(canvas);
@@ -152,6 +176,13 @@ async function boot() {
     van.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     scene.add(van);
   }
+  // ホースバンド（模型が無いので、その場で作る）
+  if (!models.tools.has('band')) {
+    const band = new THREE.Group(); const steel = new THREE.MeshLambertMaterial({ color: 0xc4c8cc });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.008, 6, 18), steel); ring.rotation.x = Math.PI / 2; ring.position.y = 0.012; band.add(ring);
+    const screw = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.018, 0.016), steel); screw.position.set(0.05, 0.014, 0); band.add(screw);
+    models.tools.set('band', band); models.iconTools.set('band', band);
+  }
   const view = createWorkView(soil, models.tools);
   const cutView = createCutView(models.tools);
   scene.add(view.root, cutView.root);
@@ -186,6 +217,7 @@ async function boot() {
   let scraping = false;
   let stepCount = 0;
   let cutDrag = null;              // 切る場面で、いま指で動かしている物（'mark'｜'board'）
+  let feedAmount = 0; let feedTime = 0;    // 丸のこを送った量と時間（少しずつまとめて、速さを見る）
   let cutMoved = false;            // 今の押しで、線か板を動かしたか（動かしたら、離しても「押した」ことにしない）
 
   function screenPos(who) {
@@ -196,6 +228,7 @@ async function boot() {
     }
     if (who === 'foreman') return scene.screenOf(foreman.root.position.x, 2.05, foreman.root.position.z);
     if (who === 'boss') return scene.screenOf(boss.root.position.x, boss.root.position.y + 2.2, boss.root.position.z);
+    if (who === 'hoe') return scene.screenOf(HOE.x, -PIT.depth + 2.9, HOE.z);
     const p = scene.screenOf(mate.x, surfaceY(mate.x, mate.z) + 2.05, mate.z);
     if (p.behind || p.x < rect.left || p.x > rect.right) return { x: rect.right - 120, y: rect.top + rect.height * 0.5 };
     return p;
@@ -275,6 +308,17 @@ async function boot() {
   async function tbm() {
     busy = true;
     await beat(500);
+    if (job !== 'job1') {
+      // 作業②・③：聞かれて答える所は無い。話を聞いて、そのまま作業指示へ
+      for (const [who, text] of T.TBM_TALK[job]) {
+        const p = who === 'partner' ? partner : who === 'player' ? player : null;
+        if (p) p.setPose('raise');
+        await say(who, text, 1400 + text.length * 60);
+        if (p) p.setPose(null);
+      }
+      await giveOrder();
+      return;
+    }
     await say('foreman', T.TBM.open, 2400);
     await say('foreman', T.TBM.askPower, 2200);
     partner.setPose('raise');
@@ -293,10 +337,15 @@ async function boot() {
     await say('player', T.TBM.yes, 1500);
     player.setPose(null);
     await say('foreman', T.TBM.giveSaw, 2000);
+    await giveOrder();
+  }
+  // 作業指示を受けて、歩き始める。円陣は解散して、それぞれの持ち場へ行く
+  async function giveOrder() {
     flow.send('brief'); timing = true; sound.play('ack');
-    await ui.showOrder();
+    await ui.showOrder(T.ORDERS[job]);
     busy = false; mode = 'walk'; input.setMode('walk');
-    mate.path = PARTNER_PATH.map((p) => ({ ...p }));       // 相番者は、作業台のそばへ歩いて行く
+    mate.path = PARTNER_ROUTE[job].map((p) => ({ ...p }));       // 相番者は、持ち場へ歩いて行く
+    for (const n of npcs) { n.path = n.work.path.map((p) => ({ ...p })); Object.assign(n.block, { x0: 999, x1: 999, z0: 999, z1: 999 }); }
     refresh();
   }
 
@@ -324,14 +373,38 @@ async function boot() {
     walker.set(PLACES.bench.x, PLACES.bench.z, 0);
     refresh();
   }
+  // 作業②・③の、決まった視点の画面（釜場でポンプを据える・基準の杭で受光器を合わせる）へ入る
+  function enterView() {
+    mode = 'jobview'; hand = null;
+    input.setMode('work'); scene.cut();
+    player.root.visible = false;
+    refresh();
+  }
   function exitWork() {
+    if (mode === 'jobview' && J && J.onLeave) J.onLeave();
     mode = 'walk'; viewSide = null; input.setMode('walk'); scene.cut();
     player.root.visible = true;
     view.setTool(null, null, false, 0); view.setTape(null); tapeY = null; scraping = false;
     refresh();
   }
 
+  // 作業②・③の結果
+  function finishJob() {
+    const f = J.finish();
+    const j = judge(job, allTaken());
+    const g = judgeGear(worn, job);
+    const s = score({ leftover: f.leftover, seconds: elapsed, mistakes: flow.mistakes, extraTools: j.extra.length + g.wrong.length, job });
+    const lines = [T.RESULT.time(formatTime(elapsed))];
+    lines.push(flow.mistakes || j.extra.length ? T.RESULT.penalty(flow.mistakes, j.extra.length, flow.mistakes * MISTAKE_SECONDS + j.extra.length * EXTRA_SECONDS) : T.RESULT.noPenalty);
+    if (j.extra.length) lines.push(T.RESULT.extra(j.extra.map(toolName)));
+    if (g.wrong.length) lines.push(T.RESULT.gear(g.wrong.map(toolName), g.penaltySeconds));
+    lines.push(...f.lines);
+    lastResult = { ...s, lines, extra: j.extra, wrongGear: g.wrong };
+    sound.play('result', s.rank);
+    ui.showResult({ rank: s.rank, lines });
+  }
   function finish() {
+    if (J) { finishJob(); return; }
     const left = soil.leftover();
     const qualities = done.map((d) => boardQuality(d.result));
     const leftover = finish1({ soil: left, boards: qualities });
@@ -388,9 +461,41 @@ async function boot() {
   // 縦桟木を、いま扱っている矢板の段まで伸ばして見せる
   function syncBattens() { for (const side of ['left', 'right']) if (battens[side]) view.setBatten(side, BOARDS_TOTAL - 1); }
 
+  // 円陣のあと、持ち場へ歩いて行く作業員
+  const npcs = CREW_WORK.map((work, i) => {
+    const c = CIRCLE[work.id];
+    return { person: crew[i], work, x: c.x, z: c.z, facing: c.facing, walked: 0, path: [], arrived: false, blocked: false, t: i * 2.3, block: BLOCKS.find((b) => b.id === work.id) };
+  });
+  function stepNpc(n, dt) {
+    if (n.path.length) {
+      const to = n.path[0]; const dx = to.x - n.x; const dz = to.z - n.z; const d = Math.hypot(dx, dz);
+      const st = Math.min(d, (fast ? 9 : 2.2) * dt);
+      if (d > 0.03) { n.x += dx / d * st; n.z += dz / d * st; n.walked += st; n.facing = Math.atan2(dx, -dz); }
+      if (d <= 0.05) { n.path.shift(); if (!n.path.length) { n.arrived = true; n.facing = n.work.facing; } }
+      n.person.walk(n.walked * 4.2, n.path.length ? 1 : 0);
+    } else if (n.arrived) {
+      // 着いたら、その場の仕事をする（誘導は、ときどき手を上げる）。通れない物としても置く（自分が重なっていない間に）
+      n.t += dt;
+      const pose = n.work.pose === 'raise' ? (n.t % 6 < 1.8 ? 'raise' : null) : n.work.pose;
+      if (n.person.pose !== pose) n.person.setPose(pose);
+      if (!n.blocked && Math.hypot(walker.pos.x - n.x, walker.pos.z - n.z) > 1.3) { n.blocked = true; Object.assign(n.block, { x0: n.x - 0.3, x1: n.x + 0.3, z0: n.z - 0.3, z1: n.z + 0.3 }); }
+    }
+    n.person.place(n.x, 0, n.z, n.facing);
+  }
+  // 作業②・③のつなぎ役に渡す道具
+  const env = {
+    scene, ui, sound, walker, flow, models, seed, fast, player, partner, hoe,
+    hasTool, consume, lack: (action) => lack(action), wrong: (name) => wrong(name), note: (key) => note(key), refresh: () => refresh(),
+    gearReady: () => gearReady(), enterView: () => enterView(), exitView: () => exitWork(),
+    zone: () => zoneOf(walker.pos.x, walker.pos.z), powered: () => powered, hand: () => hand, setHand: (id) => { hand = id; },
+    mateHome: () => !mate.task && mate.path.length === 0,
+  };
+
   async function act(event) {
-    if (event === 'start') {
-      sound.unlock(); flow.send('start');
+    if (event === 'start' || event.startsWith('start:')) {
+      sound.unlock(); flow.send(event); job = flow.job;
+      J = job === 'job3' ? createPumpJob(env) : job === 'job2' ? createLevelJob(env) : null;
+      if (J) scene.add(J.root);
       mode = 'tbm'; input.setMode('off');
       refresh();
       tbm();
@@ -401,9 +506,9 @@ async function boot() {
     if (busy) return;
     if (event === 'tbm:declare') { if (!tbmAsk) return; tbmAsk = false; await afterDeclare(); return; }
     if (event === 'tbm:silent') { if (!tbmAsk) return; tbmAsk = false; await wrong('noDeclare'); await afterDeclare(); return; }
-    if (event === 'help') { ui.showHelp(T.helpFor(flow.state, {})); return; }
+    if (event === 'help') { ui.showHelp(T.helpFor(flow.state, { job })); return; }
     if (event === 'sound') { sound.setMuted(!sound.muted); ui.setSound(!sound.muted); return; }
-    if (event === 'order') { ui.showOrder(); return; }
+    if (event === 'order') { ui.showOrder(T.ORDERS[job]); return; }
     if (event === 'bag') { ui.showBag([...worn, ...inventory.list()].map((id) => ({ id, name: toolName(id) })), icons); return; }
     if (event.startsWith('hand:')) { const id = event.slice(5); hand = id === 'none' ? null : id; sound.play('click'); refresh(); return; }
     if (event.startsWith('store:toggle:')) {
@@ -461,8 +566,9 @@ async function boot() {
       const r = flow.send('report');
       if (r.note) { note(r.note); return; }
       if (r.mistake) { await mistake(r.mistake); return; }
-      ui.bubble('player', T.SPEECH.report);
-      busy = true; await wait(900); ui.bubble('foreman', T.SPEECH.reportOk); await wait(1100); busy = false;
+      const [mine, reply] = J ? J.reportSpeech() : [T.SPEECH.report, T.SPEECH.reportOk];
+      ui.bubble('player', mine);
+      busy = true; await wait(900); ui.bubble('foreman', reply); await wait(1100); busy = false;
       refresh(); finish();
       return;
     }
@@ -485,9 +591,10 @@ async function boot() {
         if (hasTool('drumBad')) { await wrong('damagedCord'); return; }
         lack('drum'); return;
       }
-      if (lack('cord')) return;
+      if (job === 'job1' && lack('cord')) return;
       ui.bubble('player', T.SPEECH.askPower); sound.play('whistle');
-      mate.task = 'go'; mate.tx = PANEL_SPOT.x; mate.tz = PANEL_SPOT.z;
+      mate.task = 'go'; mate.path = PANEL_ROUTE[job].map((p) => ({ ...p }));
+      if (J) { consume('drum'); J.onPower(); }             // 作業③：ドラムは、縁の水のかからない所に置く
       refresh();
       return;
     }
@@ -505,6 +612,7 @@ async function boot() {
       refresh();
       return;
     }
+    if (event.startsWith('j:')) { if (J) await J.act(event); return; }
     if (event === 'near:bay') { enterWork(); return; }
     if (event === 'leave') { exitWork(); return; }
     if (event === 'view:front') { viewSide = null; refresh(); return; }
@@ -639,9 +747,9 @@ async function boot() {
   function refresh() {
     const s = flow.state;
     const live = s !== 'intro' && s !== 'result';
-    ui.setStep(mode === 'work' ? (phaseLabel() || T.STEP_LABEL_WORK[s] || T.STEP_LABEL[s]) : mode === 'cut' ? (cutLabel() || T.STEP_LABEL[s]) : T.STEP_LABEL[s]);
+    ui.setStep(J && s === 'j_work' ? J.label() : mode === 'work' ? (phaseLabel() || T.STEP_LABEL_WORK[s] || T.STEP_LABEL[s]) : mode === 'cut' ? (cutLabel() || T.STEP_LABEL[s]) : T.STEP_LABEL[s]);
     ui.setTools(live, live && s !== 's1_brief');
-    ui.setChip(live && ['s6_insert', 's7_hammer', 's8_back', 's8_batten', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
+    ui.setChip(J ? (s === 'j_work' ? J.chip() : '') : live && ['s6_insert', 's7_hammer', 's8_back', 's8_batten', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
     const buttons = [];
     let panel = null;
     if (live && mode === 'tbm') {
@@ -649,7 +757,14 @@ async function boot() {
     } else if (live && mode === 'walk') {
       const near = nearest(walker.pos);
       const place = placeNow();
-      if (mateClose() && !powered) buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
+      if (J) {
+        // 作業②・③：その場でできることは、つなぎ役が決める
+        if (job === 'job3' && mateClose() && !powered) buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
+        buttons.push(...J.walkButtons(near));
+        if (near && near.id === 'office') buttons.push({ event: 'near:office', label: T.BUTTON.report });
+        else if (near && near.id === 'car') buttons.push({ event: 'near:car', label: T.BUTTON.car });
+        else if (near && near.id === 'store') buttons.push({ event: 'near:store', label: T.BUTTON.store });
+      } else if (mateClose() && !powered) buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
       else if (near && near.id === 'office') buttons.push({ event: 'near:office', label: T.BUTTON.report });
       else if (near && near.id === 'car') buttons.push({ event: 'near:car', label: T.BUTTON.car });
       else if (near && near.id === 'store') buttons.push({ event: 'near:store', label: T.BUTTON.store });
@@ -669,6 +784,8 @@ async function boot() {
       if (s === 's8_back') buttons.push({ event: 'next', label: flow.boardsDone >= BOARDS_TOTAL - 1 ? T.BUTTON.lastNext : T.BUTTON.next, kind: 'signal' });
       if (s === 's8_batten') buttons.push({ event: 'batten:done', label: T.BUTTON.battenDone, kind: 'signal' });
       buttons.push({ event: 'leave', label: T.BUTTON.leave });
+    } else if (live && mode === 'jobview') {
+      buttons.push(...J.viewButtons(), { event: 'leave', label: T.BUTTON.leave });
     } else if (live && mode === 'cut') {
       if (cut.phase === 'setup') {
         buttons.push({ event: 'cut:start', label: T.BUTTON.cutStart, kind: 'signal' }, { event: 'leave', label: T.BUTTON.leave });
@@ -685,7 +802,9 @@ async function boot() {
     ui.setButtons(buttons);
     ui.setPanel(panel);
     ui.setInventory(live && mode === 'walk' ? inventory.list().map(toolName) : null, CARRY_MAX);
-    ui.setHand({ visible: live && mode === 'work', items: WORK_TOOLS.filter((id) => hasTool(id)).map((id) => ({ id, label: T.HAND_LABEL[id] })), current: hand });
+    const viewItems = live && mode === 'jobview' ? J.handItems() : [];
+    if (mode === 'jobview' && hand && !viewItems.some((it) => it.id === hand)) hand = null;
+    ui.setHand({ visible: live && (mode === 'work' || viewItems.length > 0), items: mode === 'jobview' ? viewItems : WORK_TOOLS.filter((id) => hasTool(id)).map((id) => ({ id, label: T.HAND_LABEL[id] })), current: hand });
   }
 
   // 指の位置（画面の y）→ 道具の先の位置。ふだんは画面の高さの15%だけ上。画面の下の端に近いほど、上げ幅を減らす
@@ -906,11 +1025,15 @@ async function boot() {
       if (!w.down) cutDrag = null;
     } else if (cut.phase === 'cutting') {
       // 丸のこを送る：指を動かした分だけ進む。速すぎると「無理に押している」
-      const amount = w.down ? Math.hypot(w.dx, w.dy) / rect.height : 0;
-      const r = cut.feed(amount, dt);
-      if (r && r.mistake) wrong(r.mistake);
-      if (r && r.kickback) kickback();
-      if (cut.phase === 'spin') refresh();
+      // 送る速さは、0.05秒ぶんをまとめて見る（画面の書き換えが指の動きより細かい端末でも、同じ速さに測れるように）
+      feedAmount += w.down ? Math.hypot(w.dx, w.dy) / rect.height : 0; feedTime += dt;
+      if (feedTime >= 0.05) {
+        const r = cut.feed(feedAmount, feedTime);
+        feedAmount = 0; feedTime = 0;
+        if (r && r.mistake) wrong(r.mistake);
+        if (r && r.kickback) kickback();
+        if (cut.phase === 'spin') refresh();
+      }
     }
     const before = cut.stopped;
     cut.tick(dt);
@@ -990,7 +1113,8 @@ async function boot() {
       get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, get tbmAsk() { return tbmAsk; },
       get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get stanceShown() { return ghosts[0].person.root.visible; },
       stancePoint: (where) => { const p = cutView.stancePoint(cut, where); return scene.screenOf(p.x, 1.0, p.z); },
-      batten, player, carried, vanState,
+      batten, player, carried, vanState, npcs, spent,
+      get job() { return job; }, get J() { return J; },
       get boss() { return bossAt ? { x: bossAt.x, z: bossAt.z, visible: boss.root.visible } : null; },
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
@@ -999,7 +1123,7 @@ async function boot() {
     };
   }
 
-  ui.showIntro(navigator.maxTouchPoints > 0);
+  ui.showIntro(navigator.maxTouchPoints > 0, Object.entries(T.JOB_NAME));
   refresh();
 
   let last = performance.now();
@@ -1015,7 +1139,9 @@ async function boot() {
       measure(rawDt);
       if (timing && s !== 'result') elapsed += dt;
       ui.setTimer(timing ? formatTime(elapsed) : null);
-      hoe.update(dt, s !== 'intro');
+      hoe.update(dt, s !== 'intro' && (!J || J.hoeWorking()));
+      if (J && live) J.frame(dt, mode === 'walk' && walker.moving);
+      for (const n of npcs) stepNpc(n, dt);
 
       if (mode === 'walk' && !ui.panel && !busy && live) {
         const inp = input.readWalk(dt);
@@ -1025,7 +1151,7 @@ async function boot() {
         if (crossesBar(stepFrom, walker.pos)) { walker.set(stepFrom.x, stepFrom.z); wrong('overBar'); }
         const zone = zoneOf(walker.pos.x, walker.pos.z);
         // 動いている重機の旋回範囲
-        if (inSwing(walker.pos, { ...HOE, working: true })) {
+        if (inSwing(walker.pos, { ...HOE, working: !J || J.hoeWorking() })) {
           if (flow.send('swing').mistake) { walker.set(lastSafe.x, lastSafe.z); ui.bubble('partner', T.SPEECH.swing); mistake('swing'); }
         } else if (Math.hypot(walker.pos.x - HOE.x, walker.pos.z - HOE.z) > HOE.radius + 0.5) lastSafe = { ...walker.pos };
         // のり面（重機のスロープ）を歩いた：不安全行動。2回目は現場退場
@@ -1043,7 +1169,7 @@ async function boot() {
           refresh();
         }
         const near = nearest(walker.pos);
-        const id = (near ? near.id : '') + '|' + s + '|' + flow.carrying + '|' + mateClose() + '|' + powered + '|' + inventory.list().length;
+        const id = (near ? near.id : '') + '|' + s + '|' + flow.carrying + '|' + mateClose() + '|' + powered + '|' + inventory.list().length + '|' + (J ? J.key() : '');
         if (id !== nearId) { nearId = id; refresh(); }
       } else if (mode === 'work' && !busy && live) {
         handleWork(input.readWork(), dt);
@@ -1053,6 +1179,8 @@ async function boot() {
         if (ph !== lastPhase) { lastPhase = ph; refresh(); }
       } else if (mode === 'cut' && !busy && live) {
         handleCut(input.readWork(), dt);
+      } else if (mode === 'jobview' && !busy && live) {
+        J.viewFrame(input.readWork(), dt);
       }
 
       // 自分
@@ -1062,16 +1190,25 @@ async function boot() {
       if (Math.floor(walker.walked / 0.75) !== stepCount) { stepCount = Math.floor(walker.walked / 0.75); if (mode === 'walk') sound.play('step'); }
       // 相番者：矢板を運ぶときは後ろを付いて来る。頼まれたら分電盤へ行ってつなぐ。ふだんは決まった所へ歩く
       if (mate.follow) { mate.tx = walker.pos.x - Math.sin(walker.facing) * 1.6; mate.tz = walker.pos.z + Math.cos(walker.facing) * 1.6; }
-      else if (mate.path.length && !mate.task) { mate.tx = mate.path[0].x; mate.tz = mate.path[0].z; }
+      else if (mate.path.length) { mate.tx = mate.path[0].x; mate.tz = mate.path[0].z; }
       const ddx = mate.tx - mate.x; const ddz = mate.tz - mate.z; const dist = Math.hypot(ddx, ddz);
-      const stepLen = Math.min(dist, 2.4 * dt);
+      const stepLen = Math.min(dist, (fast && !mate.follow ? 9 : 2.4) * dt);
       if (dist > 0.03) { mate.x += ddx / dist * stepLen; mate.z += ddz / dist * stepLen; mate.walked += stepLen; mate.facing = Math.atan2(ddx, -ddz); }
-      if (mate.path.length && !mate.follow && !mate.task && dist <= 0.05) { mate.path.shift(); if (!mate.path.length) { mate.facing = Math.PI; refresh(); } }
-      if (mate.task === 'go' && dist <= 0.05) { mate.task = 'plug'; mate.timer = 1.4; mate.facing = Math.PI; partner.setPose('work'); }
-      else if (mate.task === 'plug') {
+      if (mate.path.length && !mate.follow && dist <= 0.05) {
+        // 道すじの次の点へ。行き着いたら：分電盤ならつなぐ、持ち場なら待つ
+        mate.path.shift();
+        if (!mate.path.length) {
+          if (mate.task === 'go') { mate.task = 'plug'; mate.timer = 1.4; mate.facing = Math.PI; partner.setPose('work'); }
+          else { mate.task = null; mate.facing = job === 'job3' ? Math.PI / 2 : Math.PI; refresh(); }
+        }
+      } else if (mate.task === 'plug') {
         mate.timer -= dt;
-        if (mate.timer <= 0) { powered = true; mate.task = 'back'; mate.tx = PARTNER_HOME.x; mate.tz = PARTNER_HOME.z; partner.setPose(null); ui.bubble('partner', T.SPEECH.askPowerOk); sound.play('ack'); refresh(); }
-      } else if (mate.task === 'back' && dist <= 0.05) { mate.task = null; mate.facing = Math.PI; refresh(); }
+        if (mate.timer <= 0) {
+          powered = true; mate.task = 'back'; partner.setPose(null);
+          mate.path = [...PANEL_ROUTE[job].slice(0, -1).reverse(), MATE_HOME[job]].map((p) => ({ ...p }));
+          ui.bubble('partner', T.SPEECH.askPowerOk); sound.play('ack'); refresh();
+        }
+      }
       partner.place(mate.x, surfaceY(mate.x, mate.z), mate.z, mate.follow ? walker.facing : mate.facing);
       partner.walk(mate.walked * 4.2, dist > 0.05 ? 1 : 0);
       if (bossAt) {
@@ -1113,14 +1250,16 @@ async function boot() {
       if (mode === 'work' && viewSide) { const c = sideCam(viewSide); scene.lookFrom(c.pos, c.look, dt); }
       else if (mode === 'work') scene.work(VIEW, dt, 0, ui.handWidth());
       else if (mode === 'cut') scene.work(stanceOpen() || cut.phase === 'kick' ? STANCE_VIEW : CUT_VIEW, dt, ui.panelWidth(), 0);
+      else if (mode === 'jobview') { const c = J.camera(); scene.lookFrom(c.pos, c.look, dt); }
       else scene.follow({ x: walker.pos.x, y: py, z: walker.pos.z }, walker.yaw, dt);
       const sawing = mode === 'cut' && (cut.phase === 'cutting' || (cut.phase === 'spin' && !cut.stopped));
       sound.spray(sawing || (scraping && mode === 'work'), sawing ? 1 : 5);
+      sound.water(!!J && live && J.spraying());
       sound.engine(1.2, live && Math.hypot(walker.pos.x - HOE.x, walker.pos.z - HOE.z) < 14);
     }
-    if (stopped) sound.spray(false, 5);
+    if (stopped) { sound.spray(false, 5); sound.water(false); }
     ui.setPads(mode === 'walk' && live && !stopped && !ui.panel, input.stick, input.looking());
-    ui.setMarks(ui.paused ? [] : mode === 'work' ? workMarks() : mode === 'cut' ? cutMarks() : []);
+    ui.setMarks(ui.paused ? [] : mode === 'work' ? workMarks() : mode === 'cut' ? cutMarks() : mode === 'jobview' ? J.viewMarks() : J && live && mode === 'walk' ? J.marks() : []);
     ui.update();
     scene.render();
     requestAnimationFrame(frame);

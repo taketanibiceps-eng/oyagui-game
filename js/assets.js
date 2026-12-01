@@ -178,7 +178,7 @@ export function stockStore(toolMap, { x0, x1, z0, z1 }) {
   put('staff', x0 + 0.2, 0, back - 1.0, 0.1, 0, 0);
   // 棚：下から順に 0.55 / 1.1 / 1.65 m
   const shelfZ = z1 - 0.5; const sx = x0 + 2.6;
-  put('pump', sx + 0.3, 0.58, shelfZ, 0, Math.PI, 0); put('hose', sx + 1.0, 0.58, shelfZ); put('rope', sx + 1.6, 0.58, shelfZ); put('harigane', sx + 2.1, 0.58, shelfZ);
+  put('pump', sx + 0.3, 0.58, shelfZ, 0, Math.PI, 0); put('hose', sx + 1.0, 0.58, shelfZ); put('rope', sx + 1.6, 0.58, shelfZ); put('band', sx + 1.32, 0.58, shelfZ + 0.22); put('band', sx + 1.44, 0.58, shelfZ + 0.24); put('harigane', sx + 2.1, 0.58, shelfZ);
   put('drum', sx + 0.3, 1.13, shelfZ, 0, Math.PI, 0); put('drumBad', sx + 0.85, 1.13, shelfZ, 0, Math.PI, 0); put('cord', sx + 1.45, 1.13, shelfZ); put('marunoko', sx + 2.0, 1.13, shelfZ, 0, Math.PI, 0);
   put('scale', sx + 0.2, 1.68, shelfZ, 0, Math.PI, 0); put('receiver', sx + 0.5, 1.68, shelfZ, 0, Math.PI, 0); put('suiheiki', sx + 1.2, 1.68, shelfZ, 0, Math.PI, 0);
   put('megane', sx + 2.3, 1.68, shelfZ, 0, Math.PI, 0); put('clamp', sx + 2.3, 1.13, shelfZ + 0.2, 0, 0.4, 0);
