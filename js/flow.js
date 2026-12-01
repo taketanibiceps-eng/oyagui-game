@@ -29,7 +29,7 @@ export const JOBS = ['job1', 'job2', 'job3'];
 export const UNSAFE = ['noGear', 'swing', 'slope', 'overBar', 'noLicense', 'damagedCord', ...CUT_MISTAKES, 'gripEnd', 'hitHand', 'cableHang', 'pumpLive', 'goInside'];
 export const UNSAFE_LIMIT = 3;
 // 結末（ここで終わり）：fall＝階段で転落して労災事故／expelled＝のり面を2回歩いて現場退場／ejected＝不安全行動3回で退場／kickback＝立ち位置が悪く、丸のこのキックバックで労災事故
-export const BAD_ENDS = ['fall', 'expelled', 'ejected', 'kickback'];
+export const BAD_ENDS = ['fall', 'expelled', 'ejected', 'kickback', 'hit'];      // hit：車両通路でダンプと接触
 
 // その操作に要る道具（どれか1つあればよい）
 const NEEDS = {

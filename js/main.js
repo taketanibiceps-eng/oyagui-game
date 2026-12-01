@@ -12,6 +12,7 @@ import { createCut, STANCES } from './cut.js';
 import { finish1, score, formatTime, MISTAKE_SECONDS, EXTRA_SECONDS } from './score.js';
 import { createScene, webglAvailable } from './scene.js';
 import { buildSite } from './site.js';
+import { createCrossing } from './crossing.js';
 import { makePerson, makeHoe } from './actors.js';
 import { loadModels, personFromModel, hoeFromModel, toolIcons, stockStore } from './assets.js';
 import { createWorkView, VIEW, CHECK_POINTS, boardY, sideCam } from './workview.js';
@@ -49,6 +50,9 @@ const FILL_STROKE = 0.6;                         // 裏込め：スコップ1回
 const DEPTHS = ['deep', 'ok', 'shallow'];
 const VAN_LENGTH = 4.7;                          // バンの全長（m）
 const VAN_DOOR_OPEN = -1.5;                      // バックドアを上へ開ききったときの rotation.x
+const GLANCE_SECONDS = 1.0;                      // 左右を確かめるとき、視点を振っている時間
+const DUMP_HALF = 2.7;                           // ダンプの長さの半分
+const DUMP_SPEED = 6;                            // 走ってくるダンプの速さ（m/秒）
 const BOSS_RUN = 7;                             // 元請けが走ってくる距離（m）
 // 相番者が、円陣のあとで行く持ち場。作業③は、掘削の西の縁（ホースと電工ドラムの所）
 const MATE_HOME = { job1: PARTNER_HOME, job2: PARTNER_HOME, job3: { x: 2.3, z: 4.9 } };
@@ -141,7 +145,16 @@ async function boot() {
   loading.className = 'fatal'; loading.textContent = T.LOADING;
   uiRoot.append(loading);
   const models = await loadModels();
-  scene.add(buildSite(models.props));
+  const site = buildSite(models.props);
+  scene.add(site);
+  // 走ってくるダンプ（車両通路を、確かめずに渡ったときに出る）。模型の前は -x
+  const runner = site.userData.dump ? site.userData.dump.clone(true) : (() => {
+    const g = new THREE.Group();
+    const part = (w, h, d, color, x, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color })); m.position.set(x, y, 0); g.add(m); };
+    part(3.4, 1.2, 2.0, 0x4a7a3a, 0.9, 1.4); part(1.6, 1.8, 2.0, 0xe8e8e4, -1.8, 1.3);
+    return g;
+  })();
+  runner.visible = false; scene.add(runner);
   const person = (model, box) => (models.worker ? personFromModel(models.worker, model) : makePerson(box));
   const player = person({}, { vest: 0xf2c21a });
   const foreman = person({ vest: 0x2fa35c, helmet: 0xf4f4f0, wear: 0x2f3a4a }, { vest: 0x1e8e4e, wear: 0x2f3a4a, armband: 0xc0392b });
@@ -212,6 +225,11 @@ async function boot() {
   let hands = null;                // 矢板を持っている相番者の手の位置（叩く場面）
   let handsClear = false;          // 「手を逃がして」と声をかけたか
   let bossAt = null;               // 元請けが走ってくる途中の位置
+  const crossing = createCrossing();   // 車両通路を渡るときの決まり（一旦停止・左右の確認）
+  let crossKey = '';
+  let glance = null;               // 左右を見ている途中：{ side：+1＝右・-1＝左, t, hold }
+  let dumpRun = null;              // ダンプが走ってくる途中
+  const glanceYaw = () => (!glance ? 0 : glance.hold ? glance.side * 1.05 * Math.min(1, glance.t / 0.25) : glance.side * 1.2 * Math.sin(Math.PI * Math.min(1, glance.t / GLANCE_SECONDS)));
   let lastCutStep = '';            // 切る手順の、いま出している段
   let viewSide = null;             // 溝をのぞく視点（'A'｜'B'）。null＝正面
   let scraping = false;
@@ -254,6 +272,37 @@ async function boot() {
     await wait(fast ? 150 : 1300);          // 丸のこが跳ね返るのを見せる
     busy = false;
     badEnd('kickback');
+  }
+  // 車両通路の手前で止まって、右・左を確かめる（視点もそちらへ振る）
+  function lookSide(side) {
+    const r = crossing.check(side);
+    if (r.note) { note(r.note); return; }
+    if (!r.ok) return;
+    glance = { side: side === 'right' ? 1 : -1, t: 0 };
+    ui.bubble('player', side === 'right' ? T.SPEECH.lookRight : T.SPEECH.lookLeft);
+    sound.play(r.clear ? 'ack' : 'click');
+    player.setPose('raise'); setTimeout(() => player.setPose(null), 700);
+    refresh();
+  }
+  // 一旦停止も左右の確認もせずに車両通路へ入った：ダンプが走ってきて接触する（労災事故で終わり）
+  async function dumpHit() {
+    if (busy || dumpRun) return;
+    busy = true;
+    input.reset();
+    const run = crossing.dumpRun(walker.pos, BLOCKS.find((b) => b.id === 'dump'), DUMP_HALF);
+    runner.rotation.y = run.from === 'east' ? 0 : Math.PI;
+    runner.position.set(run.startX, 0, run.z);
+    runner.visible = true;
+    sound.play('horn');
+    // 来るほうへ、視点を振る
+    const fx = Math.sin(walker.yaw); const fz = -Math.cos(walker.yaw);
+    const side = (fx * 0 - fz * (run.startX - walker.pos.x)) >= 0 ? 1 : -1;
+    glance = { side, t: 0, hold: true };
+    await new Promise((res) => { dumpRun = { ...run, done: res }; });
+    sound.play('thud'); ui.flash();
+    await wait(fast ? 80 : 650);
+    busy = false;
+    badEnd('hit');
   }
   // 不安全行動が3回：元請けが鬼の形相で飛んできて、退場を言い渡す
   async function eject() {
@@ -612,6 +661,7 @@ async function boot() {
       refresh();
       return;
     }
+    if (event.startsWith('look:')) { lookSide(event.slice(5)); return; }
     if (event.startsWith('j:')) { if (J) await J.act(event); return; }
     if (event === 'near:bay') { enterWork(); return; }
     if (event === 'leave') { exitWork(); return; }
@@ -757,6 +807,11 @@ async function boot() {
     } else if (live && mode === 'walk') {
       const near = nearest(walker.pos);
       const place = placeNow();
+      // 車両通路の手前で止まっている：左右を確かめるボタン
+      if (crossing.canCheck) {
+        if (!crossing.right) buttons.push({ event: 'look:right', label: T.BUTTON.lookRight, kind: 'signal' });
+        if (!crossing.left) buttons.push({ event: 'look:left', label: T.BUTTON.lookLeft, kind: 'signal' });
+      }
       if (J) {
         // 作業②・③：その場でできることは、つなぎ役が決める
         if (job === 'job3' && mateClose() && !powered) buttons.push({ event: 'askPower', label: T.BUTTON.askPower, kind: 'signal' });
@@ -1119,7 +1174,8 @@ async function boot() {
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
       fingerY: (y) => aimToFinger(y, canvas.getBoundingClientRect()),
-      teleport(x, z, yaw = walker.yaw) { walker.set(x, z, yaw); lastSafe = { x, z }; lastOff = { x, z }; scene.cut(); },
+      teleport(x, z, yaw = walker.yaw) { walker.set(x, z, yaw); lastSafe = { x, z }; lastOff = { x, z }; crossing.sync({ x, z }); scene.cut(); },
+      crossing, runner,
     };
   }
 
@@ -1142,6 +1198,13 @@ async function boot() {
       hoe.update(dt, s !== 'intro' && (!J || J.hoeWorking()), J && J.hoeMode ? J.hoeMode() : undefined);
       if (J && live) J.frame(dt, mode === 'walk' && walker.moving);
       for (const n of npcs) stepNpc(n, dt);
+      if (glance) { glance.t += dt; if (!glance.hold && glance.t >= GLANCE_SECONDS) glance = null; }
+      if (dumpRun) {
+        const d = dumpRun; const step = DUMP_SPEED * dt * (fast ? 5 : 1); const x = runner.position.x;
+        const nx = Math.abs(d.endX - x) <= step ? d.endX : x + Math.sign(d.endX - x) * step;
+        runner.position.set(nx, Math.min(0, surfaceY(nx, d.z)), d.z);
+        if (nx === d.endX) { dumpRun = null; d.done(); }
+      }
 
       if (mode === 'walk' && !ui.panel && !busy && live) {
         const inp = input.readWalk(dt);
@@ -1149,15 +1212,20 @@ async function boot() {
         walker.step(inp, dt, { carrying: flow.carrying, heavy: heavy() });
         // 安全通路のバーをまたいだ：不安全行動。またぐ前の所へ戻して、止める
         if (crossesBar(stepFrom, walker.pos)) { walker.set(stepFrom.x, stepFrom.z); wrong('overBar'); }
+        // 車両通路：手前で止まって左右を確かめずに入ると、ダンプと接触する
+        if (crossing.update(walker.pos, walker.moving, dt).hit && flow.state !== 'result') dumpHit();
+        const ck = (crossing.canCheck ? 'c' : '-') + (crossing.right ? 'r' : '-') + (crossing.left ? 'l' : '-');
+        if (ck !== crossKey) { crossKey = ck; refresh(); }
         const zone = zoneOf(walker.pos.x, walker.pos.z);
         // 動いている重機の旋回範囲
         const hoeAt = { x: hoe.root.position.x, z: hoe.root.position.z };
         if (inSwing(walker.pos, { ...hoeAt, radius: HOE.radius, working: !J || J.hoeWorking() })) {
-          if (flow.send('swing').mistake) { walker.set(lastSafe.x, lastSafe.z); ui.bubble('partner', T.SPEECH.swing); mistake('swing'); }
+          if (flow.send('swing').mistake) { walker.set(lastSafe.x, lastSafe.z); crossing.sync(walker.pos); ui.bubble('partner', T.SPEECH.swing); mistake('swing'); }
         } else if (Math.hypot(walker.pos.x - hoeAt.x, walker.pos.z - hoeAt.z) > HOE.radius + 0.5 && (!J || !J.unsafeSpot || !J.unsafeSpot(walker.pos))) lastSafe = { ...walker.pos };
         // のり面（重機のスロープ）を歩いた：不安全行動。2回目は現場退場
         if (zone === 'ramp') {
           walker.set(lastOff.x, lastOff.z);
+          crossing.sync(walker.pos);          // 戻された先が車両通路でも、入り直したことにしない
           if (flow.mistakeLog.includes('slope')) badEnd('expelled'); else wrong('slope');
         } else if (walker.pos.x < RAMP.x0 - 0.6 || walker.pos.x > RAMP.x1 + 0.6 || walker.pos.z < RAMP.z0 - 0.6 || walker.pos.z > RAMP.z1 + 0.6) lastOff = { ...walker.pos };
         // 道具を5つ以上持ったまま階段を使う：手すりを持てず、踏み外して転落（労災事故）
@@ -1252,7 +1320,7 @@ async function boot() {
       else if (mode === 'work') scene.work(VIEW, dt, 0, ui.handWidth());
       else if (mode === 'cut') scene.work(stanceOpen() || cut.phase === 'kick' ? STANCE_VIEW : CUT_VIEW, dt, ui.panelWidth(), 0);
       else if (mode === 'jobview') { const c = J.camera(); scene.lookFrom(c.pos, c.look, dt); }
-      else scene.follow({ x: walker.pos.x, y: py, z: walker.pos.z }, walker.yaw, dt);
+      else scene.follow({ x: walker.pos.x, y: py, z: walker.pos.z }, walker.yaw + glanceYaw(), dt);
       const sawing = mode === 'cut' && (cut.phase === 'cutting' || (cut.phase === 'spin' && !cut.stopped));
       sound.spray(sawing || (scraping && mode === 'work'), sawing ? 1 : 5);
       sound.water(!!J && live && J.spraying());

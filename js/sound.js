@@ -131,6 +131,9 @@ export function createSound(AudioCtor) {
     else if (name === 'whistle') {            // 合図の笛：ピッ、ピー
       tone({ frequency: 2350, seconds: 0.09, gain: 0.16 });
       tone({ frequency: 2350, seconds: 0.26, gain: 0.16, at: 0.13, slideTo: 2450 });
+    } else if (name === 'horn') {             // ダンプのクラクション
+      tone({ frequency: 330, seconds: 0.75, type: 'sawtooth', gain: 0.2 });
+      tone({ frequency: 415, seconds: 0.75, type: 'sawtooth', gain: 0.16 });
     } else if (name === 'ack') {              // 了解：短いホーン
       tone({ frequency: 392, seconds: 0.2, type: 'square', gain: 0.08 });
       tone({ frequency: 494, seconds: 0.2, type: 'square', gain: 0.06 });

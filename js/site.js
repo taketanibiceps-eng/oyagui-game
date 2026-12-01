@@ -103,7 +103,7 @@ export function buildSite(props = new Map()) {
     m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     m.userData.keep = true;
     g.add(m);
-    return true;
+    return m;
   };
   const blockOf = (id) => { const b = BLOCKS.find((k) => k.id === id); return { ...b, cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2 }; };
   const M = {
@@ -450,7 +450,9 @@ export function buildSite(props = new Map()) {
     note('重機の旋回範囲に入らない', 2.0, 0.22, 1.3, '#ffffff', '#d8281e');
     note('昇降階段・安全通路を使う', 2.0, 0.22, 1.05, '#ffffff', '#14254a');
     const d = blockOf('dump');
-    if (!put('Dump', d.cx, d.cz)) { box(3.4, 1.2, 2.0, M.store, d.cx + 0.9, 1.4, d.cz, true); box(1.6, 1.8, 2.0, M.car, d.cx - 1.8, 1.3, d.cz, true); }
+    const dumpModel = put('Dump', d.cx, d.cz);
+    g.userData.dump = dumpModel || null;
+    if (!dumpModel) { box(3.4, 1.2, 2.0, M.store, d.cx + 0.9, 1.4, d.cz, true); box(1.6, 1.8, 2.0, M.car, d.cx - 1.8, 1.3, d.cz, true); }
     const hb = blockOf('hbeams');
     if (!put('Hbeams', hb.cx, hb.cz)) box(6, 0.6, 0.9, M.steel, hb.cx, 0.4, hb.cz, true);
     // 車両通路：ゲートの内と外に敷いた鉄板と、タイヤの跡
@@ -678,5 +680,6 @@ export function buildSite(props = new Map()) {
 
   const merged = mergeStatic(g);
   merged.userData.materials = M;
+  merged.userData.dump = g.userData.dump || null;      // ダンプの模型（走ってくるダンプは、これを写して作る）
   return merged;
 }
