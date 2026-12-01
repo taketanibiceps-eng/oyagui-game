@@ -35,7 +35,7 @@ const CIRCLE = {
   crew1: { x: -12.0, z: -6.2, facing: Math.PI / 2 },
   crew2: { x: -9.3, z: -7.4, facing: -Math.PI * 0.75 },
 };
-const PARTNER_PATH = [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.5 }, { x: 9.8, z: 6.5 }, { x: 9.8, z: 10.7 }];   // 円陣のあと、安全通路を通って作業台のそばへ
+const PARTNER_PATH = [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.7 }, { x: 9.8, z: 6.7 }, { x: 9.8, z: 10.7 }];   // 円陣のあと、安全通路を通って作業台のそばへ
 const PARTNER_HOME = { x: 9.8, z: 10.7 };        // 相番者は、作業台のそばで待っている
 const PANEL_SPOT = { x: 6.9, z: 10.5 };          // 分電盤の前
 const PARTNER_HOLD = { x: 10.42, z: -6.38 };     // 矢板を持っている位置（画面に入る所）
@@ -54,16 +54,16 @@ const BOSS_RUN = 7;                             // 元請けが走ってくる�
 const MATE_HOME = { job1: PARTNER_HOME, job2: PARTNER_HOME, job3: { x: 2.3, z: 4.9 } };
 const PARTNER_ROUTE = {
   job1: PARTNER_PATH, job2: PARTNER_PATH,
-  job3: [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.5 }, { x: -2.0, z: 6.5 }, { x: -2.0, z: 5.0 }, MATE_HOME.job3],
+  job3: [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.7 }, { x: -2.0, z: 6.7 }, { x: -2.0, z: 5.0 }, MATE_HOME.job3],
 };
 // 相番者が、持ち場から分電盤へ行く道（帰りは逆にたどる）。安全通路の口を通る
 const PANEL_ROUTE = {
   job1: [PANEL_SPOT], job2: [PANEL_SPOT],
-  job3: [{ x: -2.0, z: 5.0 }, { x: -2.0, z: 6.5 }, { x: 6.5, z: 6.5 }, { x: 6.5, z: 7.6 }, PANEL_SPOT],
+  job3: [{ x: -2.0, z: 5.0 }, { x: -2.0, z: 6.7 }, { x: 6.5, z: 6.7 }, { x: 6.5, z: 8.2 }, PANEL_SPOT],
 };
 // 円陣のあと、ほかの作業員が行く持ち場（安全通路を通って行く）。pose：着いてからの腕の形
 const CREW_WORK = [
-  { id: 'crew1', path: [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.5 }, { x: 6.5, z: 6.5 }, { x: 6.5, z: 7.6 }, { x: 3.5, z: 10.6 }, { x: -4.0, z: 10.9 }], facing: Math.PI, pose: 'work' },   // H形鋼の置き場で、資材の片付け
+  { id: 'crew1', path: [{ x: -8.0, z: -4.6 }, { x: -8.0, z: 6.7 }, { x: 6.5, z: 6.7 }, { x: 6.5, z: 8.2 }, { x: 3.5, z: 10.6 }, { x: -4.0, z: 10.9 }], facing: Math.PI, pose: 'work' },   // H形鋼の置き場で、資材の片付け
   { id: 'crew2', path: [{ x: -11.5, z: -3.95 }], facing: -Math.PI / 2, pose: 'raise' },                                                                                               // 車両通路のわきで、ダンプの誘導
 ];
 

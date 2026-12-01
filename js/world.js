@@ -37,11 +37,15 @@ export const NOTCH_GATE = [-2.8, -1.2];
 export const CAR_ROUTE = { x0: SITE.x0, x1: RAMP.x0, z0: RAMP.z0 - 0.8, z1: RAMP.z1 + 0.8 };
 // 安全通路（緑のカラーコーンと、緑と白のバーで作る）：詰所・車の前 → 南へ → 掘削の南を東へ → 昇降階段の踊り場。[x0, x1, z0, z1]
 // 車両通路を渡る所は、通路を切ってある
+// 幅は2m（コーンの中心から中心まで）。人が2人並んで通れる
+export const SAFE_WIDTH = 2.0;
+const PATH_X = -8.0;         // 南北の通路の中心
+const PATH_Z = 6.7;          // 東西の通路の中心
 export const SAFE_PATH = [
-  [-8.6, -7.4, -5.0, CAR_ROUTE.z0],
-  [-8.6, -7.4, CAR_ROUTE.z1, 7.1],
-  [-7.4, 17.2, 5.9, 7.1],
-  [15.9, 17.1, 5.6, 5.9],
+  [PATH_X - SAFE_WIDTH / 2, PATH_X + SAFE_WIDTH / 2, -5.0, CAR_ROUTE.z0],
+  [PATH_X - SAFE_WIDTH / 2, PATH_X + SAFE_WIDTH / 2, CAR_ROUTE.z1, PATH_Z + SAFE_WIDTH / 2],
+  [PATH_X + SAFE_WIDTH / 2, 17.2, PATH_Z - SAFE_WIDTH / 2, PATH_Z + SAFE_WIDTH / 2],
+  [15.9, 17.1, 5.6, PATH_Z - SAFE_WIDTH / 2],          // 昇降階段の踊り場へのつなぎ
 ];
 // 腹起し・火打ちの近くか（掘削の中の、壁ぎわと四隅）。視点がその中に入らないように使う
 export function nearWale(x, z) {
