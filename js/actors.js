@@ -55,6 +55,52 @@ export function makePerson({ wear = 0x3d4a5c, vest = 0xf2c21a, helmet = 0xffffff
 }
 
 // バックホウ（小型）。原点は車体の中心の地面。+x が前
+// バックホウの動き。parts：{ upper, boom, arm, bucket }、k：角度の数字
+//   k.boom・k.arm・k.bucket：[上げたとき, 掘るときに動かす量]（旋回しながら掘る、ふだんの動き）
+//   k.up：[ブーム, アーム, バケット]（上げて、土を空けた形）
+//   k.down：[ブーム, アーム（伸ばした）, アーム（引き寄せた）, バケット（刃を寝かせた）, バケット（抱えた）]（足もとより下を、手前へすき取る）
+//   k.park：[ブーム, アーム, バケット]（バケットを地面に下ろした形）
+// update(dt, working, mode)
+//   mode なし   … 旋回しながら掘る動きをくり返す（9秒で1回り）
+//   'front'     … 正面を手前へすき取り、横（北）へ旋回して土を置く（床付けの掘削）
+//   'travel'    … バケットを抱えて、走る形
+//   'park'      … 止まっている。バケットを地面に下ろす
+export function hoeDriver({ upper, boom, arm, bucket }, k) {
+  let t = 0;
+  const ease = (dt, swing, bo, ar, bu) => {
+    const f = Math.min(1, dt * 3.5);
+    upper.rotation.y += (swing - upper.rotation.y) * f;
+    boom.rotation.z += (bo - boom.rotation.z) * f;
+    arm.rotation.z += (ar - arm.rotation.z) * f;
+    bucket.rotation.z += (bu - bucket.rotation.z) * f;
+  };
+  const mix = (a, b, u) => { const s = Math.max(0, Math.min(1, u)); return a + (b - a) * s * s * (3 - 2 * s); };
+  // 正面をすき取る1回り。c：0〜1
+  const front = (c) => {
+    const [ub, ua, uo] = k.up; const [db, far, near, flat, curl] = k.down;
+    if (c < 0.12) { const u = c / 0.12; return [0, mix(ub, db, u), mix(ua, far, u), mix(uo, flat, u)]; }                 // 伸ばして下ろす
+    if (c < 0.46) { const u = (c - 0.12) / 0.34; return [0, db, mix(far, near, u), mix(flat, curl, u * u)]; }             // 手前へすき取る
+    if (c < 0.56) { const u = (c - 0.46) / 0.1; return [0, mix(db, ub, u), near, curl]; }                                 // 抱えて上げる
+    if (c < 0.72) { const u = (c - 0.56) / 0.16; return [mix(0, 1.25, u), ub, mix(near, ua, u), curl]; }                  // 北へ旋回
+    if (c < 0.82) { const u = (c - 0.72) / 0.1; return [1.25, ub, ua, mix(curl, uo, u)]; }                                // 土を空ける
+    return [mix(1.25, 0, (c - 0.82) / 0.18), ub, ua, uo];                                                                // 戻る
+  };
+  upper.rotation.y = 0; boom.rotation.z = k.boom[0]; arm.rotation.z = k.arm[0]; bucket.rotation.z = k.bucket[0];
+  return (dt, working, mode) => {
+    if (mode === 'park') { ease(dt, 0, ...k.park); return; }
+    if (mode === 'travel') { ease(dt, 0, k.up[0], k.up[1], k.down[4]); t = 0; return; }
+    if (!working) return;
+    t += dt;
+    const c = (t % 9) / 9;
+    if (mode === 'front') { ease(dt * 3, ...front(c)); return; }
+    const dig = Math.max(0, Math.sin(c * Math.PI * 4 - 0.6));
+    upper.rotation.y = Math.sin(c * Math.PI * 2) * 0.9;
+    boom.rotation.z = k.boom[0] - dig * k.boom[1];
+    arm.rotation.z = k.arm[0] + dig * k.arm[1];
+    bucket.rotation.z = k.bucket[0] - dig * k.bucket[1];
+  };
+}
+
 export function makeHoe() {
   const root = new THREE.Group();
   const yellow = lambert(0xe8b10c); const dark = lambert(0x2a2c30); const glass = lambert(0x9fc0d6); const steel = lambert(0x55595f);
@@ -76,20 +122,7 @@ export function makeHoe() {
   part(upper, new THREE.SphereGeometry(0.11, 10, 8), lambert(0xe2b48c), 0.05, 1.2, -0.33);
   part(upper, new THREE.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), lambert(0xf2f2f2), 0.05, 1.23, -0.33);
 
-  let t = 0;
-  return {
-    root,
-    // 掘る動きをくり返す（旋回 → 下ろす → すくう → 上げる）
-    update(dt, working) {
-      if (!working) return;
-      t += dt;
-      const c = (t % 9) / 9;                       // 9秒で1回り
-      const swing = Math.sin(c * Math.PI * 2) * 0.9;
-      const dig = Math.max(0, Math.sin(c * Math.PI * 4 - 0.6));
-      upper.rotation.y = swing;
-      boom.rotation.z = 0.75 - dig * 0.55;
-      arm.rotation.z = -1.75 + dig * 0.7;
-      bucket.rotation.z = -0.6 - dig * 0.9;
-    },
-  };
+  // 掘る動きをくり返す（旋回 → 下ろす → すくう → 上げる）
+  const update = hoeDriver({ upper, boom, arm, bucket }, { boom: [0.75, 0.55], arm: [-1.75, 0.7], bucket: [-0.6, 0.9], up: [0.75, -1.75, -0.6], down: [0.1, -0.9, -1.7, -1.1, -1.5], park: [0.1, -1.4, -1.1] });
+  return { root, update };
 }

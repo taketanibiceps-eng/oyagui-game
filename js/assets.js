@@ -2,6 +2,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
+import { hoeDriver } from './actors.js';
 
 async function tryLoad(name) {
   try {
@@ -94,21 +95,9 @@ export function hoeFromModel(scene) {
   const root = scene;
   const upper = root.getObjectByName('Hoe_Upper'); const boom = root.getObjectByName('Hoe_Boom');
   const arm = root.getObjectByName('Hoe_Arm'); const bucket = root.getObjectByName('Hoe_Bucket');
-  let t = 0;
-  const pose = (c) => {
-    const swing = Math.sin(c * Math.PI * 2) * 0.9;
-    const dig = Math.max(0, Math.sin(c * Math.PI * 4 - 0.6));
-    upper.rotation.y = swing;
-    boom.rotation.z = 0.78 - dig * 0.42;
-    arm.rotation.z = -1.85 + dig * 0.55;
-    bucket.rotation.z = -0.7 - dig * 0.85;
-  };
-  pose(0);
-  return {
-    root,
-    // 掘る動きをくり返す（旋回 → 下ろす → すくう → 上げる）。9秒で1回り
-    update(dt, working) { if (!working) return; t += dt; pose((t % 9) / 9); },
-  };
+  // 掘る動きをくり返す（旋回 → 下ろす → すくう → 上げる）。9秒で1回り
+  const update = hoeDriver({ upper, boom, arm, bucket }, { boom: [0.78, 0.42], arm: [-1.85, 0.55], bucket: [-0.7, 0.85], up: [0.78, -1.85, -0.7], down: [0.2, -0.95, -1.85, -1.2, -1.55], park: [0.2, -1.6, -1.2] });
+  return { root, update };
 }
 
 // 道具の模型を1つずつ小さな絵にする（倉庫の画面で、名前と一緒に見せる）。作れなければ空の Map

@@ -228,7 +228,7 @@ async function boot() {
     }
     if (who === 'foreman') return scene.screenOf(foreman.root.position.x, 2.05, foreman.root.position.z);
     if (who === 'boss') return scene.screenOf(boss.root.position.x, boss.root.position.y + 2.2, boss.root.position.z);
-    if (who === 'hoe') return scene.screenOf(HOE.x, -PIT.depth + 2.9, HOE.z);
+    if (who === 'hoe') return scene.screenOf(hoe.root.position.x, hoe.root.position.y + 2.9, hoe.root.position.z);
     const p = scene.screenOf(mate.x, surfaceY(mate.x, mate.z) + 2.05, mate.z);
     if (p.behind || p.x < rect.left || p.x > rect.right) return { x: rect.right - 120, y: rect.top + rect.height * 0.5 };
     return p;
@@ -1114,7 +1114,7 @@ async function boot() {
       get hands() { return hands; }, get handsClear() { return handsClear; }, get viewSide() { return viewSide; }, get stanceShown() { return ghosts[0].person.root.visible; },
       stancePoint: (where) => { const p = cutView.stancePoint(cut, where); return scene.screenOf(p.x, 1.0, p.z); },
       batten, player, carried, vanState, npcs, spent,
-      get job() { return job; }, get J() { return J; },
+      get job() { return job; }, get J() { return J; }, hoeRoot: hoe.root,
       get boss() { return bossAt ? { x: bossAt.x, z: bossAt.z, visible: boss.root.visible } : null; },
       get boardLength() { return boardLength; }, get measuredMm() { return measuredMm; },
       get ext() { return fit ? view.showFit(fit, flow.row, boardLength) : null; },
@@ -1139,7 +1139,7 @@ async function boot() {
       measure(rawDt);
       if (timing && s !== 'result') elapsed += dt;
       ui.setTimer(timing ? formatTime(elapsed) : null);
-      hoe.update(dt, s !== 'intro' && (!J || J.hoeWorking()));
+      hoe.update(dt, s !== 'intro' && (!J || J.hoeWorking()), J && J.hoeMode ? J.hoeMode() : undefined);
       if (J && live) J.frame(dt, mode === 'walk' && walker.moving);
       for (const n of npcs) stepNpc(n, dt);
 
@@ -1151,9 +1151,10 @@ async function boot() {
         if (crossesBar(stepFrom, walker.pos)) { walker.set(stepFrom.x, stepFrom.z); wrong('overBar'); }
         const zone = zoneOf(walker.pos.x, walker.pos.z);
         // 動いている重機の旋回範囲
-        if (inSwing(walker.pos, { ...HOE, working: !J || J.hoeWorking() })) {
+        const hoeAt = { x: hoe.root.position.x, z: hoe.root.position.z };
+        if (inSwing(walker.pos, { ...hoeAt, radius: HOE.radius, working: !J || J.hoeWorking() })) {
           if (flow.send('swing').mistake) { walker.set(lastSafe.x, lastSafe.z); ui.bubble('partner', T.SPEECH.swing); mistake('swing'); }
-        } else if (Math.hypot(walker.pos.x - HOE.x, walker.pos.z - HOE.z) > HOE.radius + 0.5) lastSafe = { ...walker.pos };
+        } else if (Math.hypot(walker.pos.x - hoeAt.x, walker.pos.z - hoeAt.z) > HOE.radius + 0.5 && (!J || !J.unsafeSpot || !J.unsafeSpot(walker.pos))) lastSafe = { ...walker.pos };
         // のり面（重機のスロープ）を歩いた：不安全行動。2回目は現場退場
         if (zone === 'ramp') {
           walker.set(lastOff.x, lastOff.z);
@@ -1255,7 +1256,7 @@ async function boot() {
       const sawing = mode === 'cut' && (cut.phase === 'cutting' || (cut.phase === 'spin' && !cut.stopped));
       sound.spray(sawing || (scraping && mode === 'work'), sawing ? 1 : 5);
       sound.water(!!J && live && J.spraying());
-      sound.engine(1.2, live && Math.hypot(walker.pos.x - HOE.x, walker.pos.z - HOE.z) < 14);
+      sound.engine(1.2, live && !(J && J.hoeOff && J.hoeOff()) && Math.hypot(walker.pos.x - hoe.root.position.x, walker.pos.z - hoe.root.position.z) < 14);
     }
     if (stopped) { sound.spray(false, 5); sound.water(false); }
     ui.setPads(mode === 'walk' && live && !stopped && !ui.panel, input.stick, input.looking());
