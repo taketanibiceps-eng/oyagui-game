@@ -226,5 +226,13 @@ export function cameraSpot(pos, yaw) {
   };
   const high = pos.y + 2.05;
   const found = spot(high, true) || spot(Math.min(high, WALE.y - WALE.size / 2 - 0.45), false);
-  return found || { x: pos.x - fx * 0.6, y: high, z: pos.z - fz * 0.6 };
+  if (found) return found;
+  // どこにも置けない（壁を背にしている）：すぐ後ろに置く。掘削の中にいるときは、壁の中へ入れない
+  const near = { x: pos.x - fx * 0.6, y: high, z: pos.z - fz * 0.6 };
+  if (inRect(pos.x, pos.z, PIT) && pos.y < -0.5) {
+    near.x = Math.max(PIT.x0 + 0.25, Math.min(PIT.x1 - 0.25, near.x));
+    near.z = Math.max(PIT.z0 + 0.25, Math.min(PIT.z1 - 0.25, near.z));
+    if (nearWale(near.x, near.z)) near.y = Math.max(near.y, WALE.y + WALE.size / 2 + 0.25);      // 腹起しの上から見下ろす
+  }
+  return near;
 }

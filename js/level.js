@@ -13,7 +13,7 @@ export const HAND_MAX = 50;         // これより高い所は、重機でも�
 export const SHAVE = 10;            // 人力1回ですき取れる高さ
 export const BENCH = 300;           // 掘る前の高さ（床付けまで30cm残してある）
 export const LEVEL_SECONDS = 3;     // 据えてから、自動で水平になるまで
-export const ACK_SECONDS = 1.2;     // 「止まれ」から、オペレーターの了解まで
+export const ACK_SECONDS = 2.4;     // 「止まれ」から、オペレーターの了解まで（アームをたたんで、バケットを地面に下ろす時間）
 export const DIG_SECONDS = 6;       // 「掘ってよし」から、ひと区切り掘り終わるまで
 export const MOVE_SECONDS = 3;      // 重機が、1区画ぶん後退する時間
 export const LOCK_TOL = 2;          // 受光器を固定してよいずれ
@@ -66,6 +66,7 @@ export function createLevel(seed = 1) {
     points: POINTS.map((p, i) => ({ ...p, high: i === 0 ? plans[0].shift() : BENCH, judged: null, read: false, left: false })),
     get leveled() { return !!L.laser && L.laser.t >= LEVEL_SECONDS; },
     get working() { return L.hoe !== 'stopped'; },
+    get parking() { return L.hoe !== 'dig'; },                 // アームをたたんで、バケットを地面に下ろしている（下ろしている途中も）
     get digging() { return digTimer > 0; },
     get moving() { return digTimer > DIG_SECONDS; },           // 後退している間
     get hoeX() { return hoeStand(L.zone).x; },

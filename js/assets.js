@@ -96,7 +96,7 @@ export function hoeFromModel(scene) {
   const upper = root.getObjectByName('Hoe_Upper'); const boom = root.getObjectByName('Hoe_Boom');
   const arm = root.getObjectByName('Hoe_Arm'); const bucket = root.getObjectByName('Hoe_Bucket');
   // 掘る動きをくり返す（旋回 → 下ろす → すくう → 上げる）。9秒で1回り
-  const update = hoeDriver({ upper, boom, arm, bucket }, { boom: [0.78, 0.42], arm: [-1.85, 0.55], bucket: [-0.7, 0.85], up: [0.78, -1.85, -0.7], down: [0.2, -0.95, -1.85, -1.2, -1.55], park: [0.2, -1.6, -1.2] });
+  const update = hoeDriver({ upper, boom, arm, bucket }, { boom: [0.78, 0.42], arm: [-1.85, 0.55], bucket: [-0.7, 0.85], up: [0.78, -1.85, -0.7], down: [0.2, -0.95, -1.85, -1.2, -1.55], park: [0.0, -2.2, -1.55], fold: 0.45 });
   return { root, update };
 }
 

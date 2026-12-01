@@ -59,14 +59,15 @@ export function makePerson({ wear = 0x3d4a5c, vest = 0xf2c21a, helmet = 0xffffff
 //   k.boom・k.arm・k.bucket：[上げたとき, 掘るときに動かす量]（旋回しながら掘る、ふだんの動き）
 //   k.up：[ブーム, アーム, バケット]（上げて、土を空けた形）
 //   k.down：[ブーム, アーム（伸ばした）, アーム（引き寄せた）, バケット（刃を寝かせた）, バケット（抱えた）]（足もとより下を、手前へすき取る）
-//   k.park：[ブーム, アーム, バケット]（バケットを地面に下ろした形）
+//   k.park：[ブーム, アーム, バケット]（アームをたたんで、バケットを地面に下ろした形）
+//   k.fold：ブーム（アームをたたむ間の高さ）
 // update(dt, working, mode)
 //   mode なし   … 旋回しながら掘る動きをくり返す（9秒で1回り）
 //   'front'     … 正面を手前へすき取り、横（北）へ旋回して土を置く（床付けの掘削）
 //   'travel'    … バケットを抱えて、走る形
-//   'park'      … 止まっている。バケットを地面に下ろす
+//   'park'      … 止まる。アームをたたんでから、バケットを地面に下ろす
 export function hoeDriver({ upper, boom, arm, bucket }, k) {
-  let t = 0;
+  let t = 0; let parkT = 0;
   const ease = (dt, swing, bo, ar, bu) => {
     const f = Math.min(1, dt * 3.5);
     upper.rotation.y += (swing - upper.rotation.y) * f;
@@ -87,7 +88,13 @@ export function hoeDriver({ upper, boom, arm, bucket }, k) {
   };
   upper.rotation.y = 0; boom.rotation.z = k.boom[0]; arm.rotation.z = k.arm[0]; bucket.rotation.z = k.bucket[0];
   return (dt, working, mode) => {
-    if (mode === 'park') { ease(dt, 0, ...k.park); return; }
+    if (mode === 'park') {
+      // 先にアームをたたみ（バケットを抱える）、そのあとブームを下げて地面に付ける
+      parkT += dt;
+      if (parkT < 0.9) ease(dt * 1.4, 0, k.fold, k.park[1], k.park[2]); else ease(dt * 0.9, 0, ...k.park);
+      return;
+    }
+    parkT = 0;
     if (mode === 'travel') { ease(dt, 0, k.up[0], k.up[1], k.down[4]); t = 0; return; }
     if (!working) return;
     t += dt;
@@ -123,6 +130,6 @@ export function makeHoe() {
   part(upper, new THREE.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), lambert(0xf2f2f2), 0.05, 1.23, -0.33);
 
   // 掘る動きをくり返す（旋回 → 下ろす → すくう → 上げる）
-  const update = hoeDriver({ upper, boom, arm, bucket }, { boom: [0.75, 0.55], arm: [-1.75, 0.7], bucket: [-0.6, 0.9], up: [0.75, -1.75, -0.6], down: [0.1, -0.9, -1.7, -1.1, -1.5], park: [0.1, -1.4, -1.1] });
+  const update = hoeDriver({ upper, boom, arm, bucket }, { boom: [0.75, 0.55], arm: [-1.75, 0.7], bucket: [-0.6, 0.9], up: [0.75, -1.75, -0.6], down: [0.1, -0.9, -1.7, -1.1, -1.5], park: [0.0, -1.9, -1.4], fold: 0.45 });
   return { root, update };
 }

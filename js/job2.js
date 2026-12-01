@@ -126,7 +126,7 @@ export function createLevelJob(env) {
     done: () => level.done,
     hoeAt,
     hoeWorking: () => level.working,
-    hoeMode: () => (!level.working ? 'park' : level.moving ? 'travel' : 'front'),
+    hoeMode: () => (level.parking ? 'park' : level.moving ? 'travel' : 'front'),
     hoeOff: () => level.done,
     // 重機が動いてくる所（そこを「安全だった場所」として覚えない）
     unsafeSpot: (pos) => dist(pos, hoeStand(level.zone)) < HOE.radius + 0.5,
