@@ -1,8 +1,9 @@
 // 操作画面（3Dの上に重ねる DOM）。帯、ボタン、持ち物、吹き出し、止めて出す文、倉庫、結果。
 // 説明文は自動では出さない。出すのは「説明」を押したときだけ。
 
-import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BAG, RESULT, HAND_NONE } from './text.js';
+import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BAG, RESULT } from './text.js';
 import { PAD } from './input.js';
+import { splitButtons } from './choice.js';
 
 function el(tag, className, text) {
   const e = document.createElement(tag);
@@ -12,6 +13,11 @@ function el(tag, className, text) {
 }
 
 const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの間
+
+// 模型の無い物の絵（作業③で釜場に敷くブロック）
+const EXTRA_PICS = {
+  block: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 64"><g stroke="#3d4248" stroke-width="2.5" stroke-linejoin="round"><path d="M10 26 L58 16 L88 24 L40 36 Z" fill="#c9cdd1"/><path d="M10 26 L40 36 V56 L10 46 Z" fill="#a4a9af"/><path d="M40 36 L88 24 V44 L40 56 Z" fill="#8d9399"/><path d="M26 27 L40 24 L50 27 L36 30 Z M52 22 L66 19 L76 22 L62 25 Z" fill="#5d6268"/></g></svg>'),
+};
 
 // 退場の画面に出す、元請けの顔（鬼の形相）
 const ANGRY_FACE = '<svg viewBox="0 0 120 104" width="92" height="80" aria-hidden="true">' + '<circle cx="60" cy="62" r="38" fill="#d8281e" stroke="#1a1a1a" stroke-width="3"/>' + '<path d="M20 52 A40 40 0 0 1 100 52 L108 57 L12 57 Z" fill="#ffffff" stroke="#1a1a1a" stroke-width="3" stroke-linejoin="round"/>' + '<path d="M30 62 L54 73 M90 62 L66 73" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round"/>' + '<circle cx="46" cy="76" r="5" fill="#ffffff"/><circle cx="74" cy="76" r="5" fill="#ffffff"/>' + '<circle cx="47" cy="76" r="2.2" fill="#1a1a1a"/><circle cx="73" cy="76" r="2.2" fill="#1a1a1a"/>' + '<path d="M42 92 Q60 82 78 92 L75 98 Q60 91 45 98 Z" fill="#ffffff" stroke="#1a1a1a" stroke-width="2.5" stroke-linejoin="round"/>' + '<path d="M52 90 V95 M60 88.5 V93.5 M68 90 V95" stroke="#1a1a1a" stroke-width="1.6"/>' + '<path d="M104 22 l8 -6 M108 30 l10 0 M100 14 l2 -9" stroke="#d8281e" stroke-width="4" stroke-linecap="round"/>' + '<path d="M16 22 l-8 -6 M12 30 l-10 0 M20 14 l-2 -9" stroke="#d8281e" stroke-width="4" stroke-linecap="round"/>' + '</svg>';
@@ -32,6 +38,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const chip = el('div', 'chip');
   const toast = el('div', 'toast');
   const bar = el('div', 'bar');
+  const ask = el('div', 'ask');             // 画面の真ん中に出す選択（挙手・左右の確認）
   const hand = el('div', 'hand');
   const side = el('div', 'side');           // 左に並べる点検の項目（矢板を切る場面）
   const inventory = el('button', 'inventory');
@@ -43,7 +50,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const bubbles = el('div', 'bubbles');
   const overlay = el('div', 'overlay');
   const rotate = el('div', 'rotate', ROTATE);
-  root.append(marks, bubbles, band, tools, timer, chip, toast, bar, hand, side, inventory, stick, lookpad, overlay, rotate);
+  root.append(marks, bubbles, band, tools, timer, chip, toast, bar, ask, hand, side, inventory, stick, lookpad, overlay, rotate);
   for (const n of [band, tools, timer, chip, toast, hand, side, inventory, stick, lookpad, overlay]) n.hidden = true;
   let lastSide = '';
 
@@ -101,15 +108,20 @@ export function createUI(root, onAction, { screenPos } = {}) {
     setTimer(text) { timer.hidden = text === null; if (text !== null && timer.textContent !== text) timer.textContent = text; },
     setChip(text) { chip.hidden = !text; if (text && chip.textContent !== text) chip.textContent = text; },
 
-    // 右上のボタン。同じ並びなら作り直さない
+    // 右上のボタン。同じ並びなら作り直さない。挙手・左右の確認だけは、画面の真ん中に出す（choice.js）
     setButtons(items) {
       const key = items.map((b) => b.event + '=' + b.label).join('|');
       if (key === lastButtons) return;
       lastButtons = key;
       armedAt = performance.now() + ARM_DELAY_MS;
-      bar.textContent = '';
-      for (const { event, label, kind } of items) {
-        bar.append(button(label, kind || 'act', () => { if (!paused && !panel && performance.now() >= armedAt) onAction(event); }));
+      bar.textContent = ''; ask.textContent = '';
+      const press = (event) => () => { if (!paused && !panel && performance.now() >= armedAt) onAction(event); };
+      const { bar: side, center } = splitButtons(items);
+      for (const { event, label, kind } of side) bar.append(button(label, kind || 'act', press(event)));
+      for (const { event, label, kind, slot } of center) {
+        const b = button(label, kind || 'act', press(event));
+        b.style.gridColumn = String(slot);
+        ask.append(b);
       }
     },
 
@@ -127,25 +139,33 @@ export function createUI(root, onAction, { screenPos } = {}) {
     },
 
     // 作業の画面で、手に持つ道具を選ぶ並び。items：[{id, label}]、current：今の道具
-    setHand({ visible, items = [], current = null }) {
-      hand.hidden = !visible;
-      if (!visible) return;
-      const n = items.length + 1;
+    // icons：道具の絵（id → 画像）。絵のある道具は、字ではなく絵で見せる（絵が作れなかったときは、字のまま）
+    // 「手ぶら」のボタンは置かない。持っている道具をもう一度押すと、手が空く（choice.js の nextHand）。並べる物が無ければ出さない
+    setHand({ visible, items = [], current = null, icons = new Map() }) {
+      hand.hidden = !visible || items.length === 0;
+      if (hand.hidden) return;
+      const pics = icons.size > 0;
+      hand.classList.toggle('is-pics', pics);
+      const n = items.length;
       const one = Math.floor((window.innerHeight - hand.offsetTop - 16 - (n - 1) * 3) / n);
-      const two = one < 26;                 // 1列だと字が小さくなりすぎるときは、2列にする
+      const two = one < (pics ? 38 : 26);   // 1列だと小さくなりすぎるときは、2列にする
       hand.classList.toggle('is-two', two);
       const rows = two ? Math.ceil(n / 2) : n;
       const room = window.innerHeight - hand.offsetTop - 16 - (rows - 1) * 3;
-      const h = Math.max(22, Math.min(32, Math.floor(room / rows)));
+      const h = Math.max(pics ? 28 : 22, Math.min(pics ? 48 : 32, Math.floor(room / rows)));
       if (hand.dataset.h !== String(h)) { hand.dataset.h = String(h); hand.style.setProperty('--hand-h', h + 'px'); }
       const key = items.map((i) => i.id).join('|') + '>' + current;
       if (key === lastHand) return;
       lastHand = key;
       hand.textContent = '';
-      for (const it of [{ id: 'none', label: HAND_NONE }, ...items]) {
-        const b = el('button', 'hand-btn' + ((current || 'none') === it.id ? ' is-on' : ''), it.label);
+      for (const it of items) {
+        const pic = icons.get(it.id) || (pics ? EXTRA_PICS[it.id] : null);
+        const b = el('button', 'hand-btn' + (current === it.id ? ' is-on' : '') + (pic ? ' has-pic' : ''));
         b.type = 'button';
         b.dataset.tool = it.id;
+        b.title = it.label; b.setAttribute('aria-label', it.label);
+        if (pic) { const img = el('img', 'hand-pic'); img.src = pic; img.alt = ''; img.draggable = false; b.append(img); }
+        b.append(el('span', 'hand-name', it.label));      // 絵があるときは見せない（読み上げと確認用に残す）
         // なぞっている指とは別の指でも持ち替えられるよう、pointerdown で受ける
         b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (!paused) onAction('hand:' + it.id); });
         hand.append(b);

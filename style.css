@@ -29,11 +29,20 @@ body { font-family: var(--font); color: var(--white); -webkit-user-select: none;
 .btn-act { background: var(--navy); color: #fff; border-color: #fff; }
 .btn-signal { background: var(--yellow); color: #1a1a1a; }
 .btn-primary { background: var(--green); color: #fff; border-color: var(--green); min-width: 170px; min-height: 52px; font-size: 18px; }
+/* ---- 画面の真ん中：その場で選ぶボタン（挙手・左右の確認）。左右の位置は決めてあり、片方が消えても動かない ---- */
+.ask { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, max-content); gap: 18px; }
+.ask:empty { display: none; }
+.ask .btn { min-height: 60px; padding: 0 20px; font-size: 20px; border-width: 3px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45); }
 .hand { position: absolute; right: calc(6px + env(safe-area-inset-right)); top: calc(100px + env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 3px; padding: 4px; background: rgba(20, 37, 74, 0.82); border-radius: 6px; pointer-events: auto !important; touch-action: none; }
 .hand-btn { width: 78px; height: var(--hand-h, 30px); border-radius: 5px; border: 2px solid #fff; background: var(--navy); color: #fff; font: bold 13px var(--font); padding: 0; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .hand-btn.is-on { background: var(--yellow); border-color: var(--yellow); color: #1a1a1a; }
 .hand.is-two { display: grid; grid-template-columns: 66px 66px; }
 .hand.is-two .hand-btn { width: 66px; }
+/* 道具は、字ではなく絵で見せる（倉庫の画面と同じ色づかい） */
+.hand-btn.has-pic { position: relative; background: #f1f3f6; border-color: #8a94a6; display: flex; align-items: center; justify-content: center; padding: 1px; }
+.hand-btn.has-pic.is-on { background: var(--yellow); border-color: var(--navy); box-shadow: 0 0 0 2px var(--yellow); }
+.hand-pic { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.hand-btn.has-pic .hand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* ---- 左に並べる点検の項目（矢板を切る場面）---- */
 .side { position: absolute; left: calc(8px + env(safe-area-inset-left)); top: calc(90px + env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 3px; padding: 4px; background: rgba(20, 37, 74, 0.82); border-radius: 6px; pointer-events: auto !important; }
 .side-btn { width: 168px; height: 31px; border-radius: 5px; border: 2px solid #fff; background: var(--navy); color: #fff; font: bold 13px var(--font); padding: 0 6px; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }

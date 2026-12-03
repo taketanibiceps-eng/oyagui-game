@@ -12,6 +12,8 @@ export const CONTROLS = {
   touch: '左下の丸をなぞると歩きます。右下の丸をなぞると向きが変わります。',
   mouse: 'W・A・S・D キーで歩きます。マウスを押したまま動かすと向きが変わります。',
 };
+// 車・倉庫の開け方（説明に足す）
+export const TAP_HELP = '車と倉庫は、そばへ行って、車・倉庫そのものを押すと（マウスはクリック）、選ぶ画面が開きます。右上のボタンでも開けます。';
 
 export const ROTATE = 'スマホを横にしてください';
 
@@ -140,7 +142,6 @@ export const BUTTON = {
 };
 
 // 手に持つ道具の使い道（作業の画面で、道具の下に小さく出す）
-export const HAND_NONE = '手ぶら';
 
 // 手順の間違い（止めて理由を見せる。時間に10秒足す）
 export const MISTAKE = {
@@ -225,6 +226,7 @@ export const NOTE = {
   notOnGrade: 'まだ「ちょうど」ではありません。受光器を、矢印の向きへずらします。',
   readFirst: '先に、標尺を立てて、受光器の表示を読みます。',
   stopFirst: '先に、足を止めます。',
+  tapFar: 'そばまで行ってから、押します。',
   judgeFirst: '先に、表示を読んで判断します。',
   nothingToDig: '重機で掘る所は、もうありません。',
   gradeFirst: '先に、掘った区画の高さを測ります。',
@@ -456,7 +458,7 @@ export function helpFor(state, ctx = {}) {
     lines.push('矢板が地山に密着するように、スコップで掘削面の凹凸をならします（つるはしも使えます）。');
     lines.push('崩れやすい素掘りの面の真下には、長くとどまりません。');
     lines.push('終わったら、スケールで杭の間を測ります。');
-    lines.push('道具は、画面の右の一覧で持ち替えます。');
+    lines.push('道具は、画面の右の絵を押して持ち替えます。持っている道具をもう一度押すと、手が空きます。');
   } else if (state === 's4_cut') {
     lines.push('作業台で、両端がフランジに十分かかる長さに矢板を切ります。');
     lines.push('かかり代は、片側40mm以上が目安です。斜めにして差し込むので、長すぎると杭の間に入りません。');
@@ -468,7 +470,7 @@ export function helpFor(state, ctx = {}) {
     lines.push('無理に押さずに、まっすぐ送ります。');
     lines.push('切り終わったら、刃が完全に止まり、安全カバーが閉じたのを確かめてから置きます。');
   } else if (state === 's5_carry') {
-    lines.push('矢板は1人で運びます。足元を確かめながら、昇降階段で運びます。相番者も付いて来ます。');
+    lines.push('矢板は1人で運びます。右肩に担いで右手で押さえ、左手は空けておきます。足元を確かめながら、昇降階段で運びます。相番者も付いて来ます。');
   } else if (state === 's6_insert') {
     lines.push('片側の端を、親杭のフランジの内側に差し込みます。手は端から離して持ちます。');
     lines.push('もう片側は、斜めの状態から回し入れ、反対側へ振り戻して両側に掛けます（やり返し）。左右のかかり代が均等になるように合わせます。');
@@ -478,7 +480,7 @@ export function helpFor(state, ctx = {}) {
     lines.push('左右とも隙間がなくなったら、「これでよし」を押します。');
   } else if (state === 's8_back') {
     lines.push('矢板の下と前の開いている所から、スコップで裏へ土を入れ、突き棒で突き固めます。次の矢板を入れると塞がるので、必ず1枚ごとに行います。');
-    lines.push('裏込めのあとで、フランジと矢板の間に、左右ともくさびを置き、掛矢で打ち込みます。');
+    lines.push('裏込めのあとで、フランジと矢板の間に、左右ともくさびを置き、掛矢で打ち込みます。くさびを持って目印の所を押すと置けます。掛矢に持ち替えて2回叩くと、くさびが奥へ入って締まります。');
     lines.push('次の矢板は、また1枚分だけ掘ってから入れます。縦桟木は、まだ止めません。');
   } else if (state === 's8_batten') {
     lines.push('3枚とも入れ終わったら、縦桟木を杭の近くに左右1本ずつ当て、ハンマーと釘で矢板1枚ずつに止めます。');
@@ -509,6 +511,7 @@ export function helpFor(state, ctx = {}) {
     lines.push('据え終わったら、相番者に運転の合図を出します。運転中のポンプと水には、さわりません。水が引いたら、作業主任者へ報告します。');
   }
   if (lines.length && state !== 's1_brief') lines.push('動いている重機の旋回範囲には入りません。');
+  if (state === 's2_prep' || state === 'j_work') lines.push(TAP_HELP);
   if (lines.length && state !== 's1_brief') lines.push('車両通路（ダンプの通り道）を渡るときは、手前の足のマークで止まり、「右よし」「左よし」を押して左右を確かめてから渡ります。確かめずに渡ると、走ってきたダンプと接触します。');
   if (ctx.missing && ctx.missing.length) lines.push('まだ持っていない道具があります：' + ctx.missing.join('、'));
   return { title, lines };
@@ -539,6 +542,8 @@ export const BAD = {
 // キックバックの結末の1行目（選んだ立ち位置）
 export const KICK_LINE = { behind: '丸のこの真後ろに立って、切り始めました。', right: '体を右へ逃がして、切り始めました。' };
 export const LIFT = { label: (mm) => '上の隙間 ' + mm + ' mm' };
+// くさびの目印（左右それぞれ）
+export const WEDGE = { put: '● ここにくさびを置く', hit: (n) => '掛矢で叩く ' + n + '／2回', done: 'くさび よし' };
 export const BACK = { label: (fill, pack) => '裏込め：土 ' + fill + ' %・突き固め ' + pack + ' %', done: '裏込め よし' };
 export const LOADING = '読み込み中…';
 export const NO_WEBGL = 'この端末では表示できません。別のブラウザか、別の端末で開いてください。';

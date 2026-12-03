@@ -7,6 +7,8 @@ const KEY_TURN = 2.2;         // キーで向きを変える速さ（ラジア�
 const STICK_AREA = 0.42;      // 画面の左からこの割合までが、スティックの場所
 export const PAD = 88;        // 移動の丸・視点の丸の中心（画面の左下・右下の角からの距離 px）
 const PAD_GRAB = 84;          // 丸の中心からこの距離までは、丸をつかんだことにする
+const TAP_MOVE = 12;          // 歩いている画面で、これより動かさずに離したら「押した」とみなす（px）
+const TAP_MS = 400;           // 同じく、押してから離すまでの時間
 
 export function createInput(canvas) {
   const input = {
@@ -17,6 +19,8 @@ export function createInput(canvas) {
   let stickId = null; let lookId = null; let workId = null;
   let lookDelta = 0;
   let lastLookX = 0;
+  const downs = new Map();     // 歩いている画面で押した所（指ごと）。物をタッチしたかを見るのに使う
+  let walkTap = null;
   const keys = new Set();
 
   const resetWalk = () => { stickId = null; lookId = null; input.stick.active = false; input.stick.x = 0; input.stick.y = 0; };
@@ -26,6 +30,7 @@ export function createInput(canvas) {
       const rect = canvas.getBoundingClientRect();
       const cx = rect.left + PAD; const cy = rect.bottom - PAD;
       const onPad = Math.hypot(e.clientX - cx, e.clientY - cy) < PAD_GRAB;
+      if (!onPad) downs.set(e.pointerId, { x: e.clientX, y: e.clientY, at: performance.now() });
       // マウスは丸をつかんだときだけ歩く。指は、画面の左側ならどこでも歩ける（丸の上なら丸の中心が基準）
       const left = e.pointerType === 'mouse' ? onPad : (e.clientX - rect.left) < rect.width * STICK_AREA;
       if (left && stickId === null) {
@@ -57,6 +62,11 @@ export function createInput(canvas) {
     }
   });
   const end = (e) => {
+    const d = downs.get(e.pointerId);
+    if (d) {
+      downs.delete(e.pointerId);
+      if (e.type === 'pointerup' && input.mode === 'walk' && Math.hypot(e.clientX - d.x, e.clientY - d.y) < TAP_MOVE && performance.now() - d.at < TAP_MS) walkTap = { x: e.clientX, y: e.clientY };
+    }
     if (e.pointerId === stickId) { stickId = null; input.stick.active = false; input.stick.x = 0; input.stick.y = 0; }
     if (e.pointerId === lookId) lookId = null;
     if (e.pointerId === workId) {
@@ -91,12 +101,14 @@ export function createInput(canvas) {
     return out;
   };
   input.looking = () => lookId !== null;
+  // 歩いている画面で、動かさずに押して離した所（1回だけ）。無ければ null
+  input.readTap = () => { const t = walkTap; walkTap = null; return t; };
   // 歩きの入力を空にする（押しっぱなしのキーや倒したままのスティックを、いったん切る）
-  input.reset = () => { keys.clear(); resetWalk(); lookDelta = 0; };
+  input.reset = () => { keys.clear(); resetWalk(); lookDelta = 0; downs.clear(); walkTap = null; };
   input.setMode = (mode) => {
     if (input.mode === mode) return;
     input.mode = mode;
-    resetWalk(); workId = null; lookDelta = 0;
+    resetWalk(); workId = null; lookDelta = 0; downs.clear(); walkTap = null;
     Object.assign(input.work, { down: false, dx: 0, dy: 0, tapped: null, pressed: null });
   };
   return input;

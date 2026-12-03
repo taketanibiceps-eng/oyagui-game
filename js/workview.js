@@ -3,7 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { BAY, rectOf, pileId, baseId, faceId } from './soil.js';
-import { BOARD_H } from './board.js';
+import { BOARD_H, WEDGE_LENGTH, wedgeOut } from './board.js';
 import { plankTexture } from './site.js';
 import { dugSoilTextures, mudSmearTexture, dustTexture } from './textures.js';
 
@@ -579,8 +579,48 @@ export function createWorkView(soil, toolModels = new Map()) {
   let held = null;                  // いま扱っている矢板
   // 矢板を持っている相番者の手（2つ）
   const handMarks = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 0.06), lambert(0xf3f1ea)); m.visible = false; root.add(m); return m; });
-  const wedgeGeo = new THREE.BoxGeometry(0.05, 0.13, 0.05);
+  // ---- くさび ----
+  // 正面から見て分かるよう、杭に向かって先の細い形にし、フランジの端から横へ打ち込んで見せる。
+  // フランジの裏へ入った分は見せない（端の位置で切る）。叩くたびに、出ている長さが短くなる（board.js の wedgeOut）
+  const WEDGE_H = 0.085; const WEDGE_T = 0.05; const WEDGE_Z = WALL + 0.012;
+  const HIT_DELAY = 0.13;          // 掛矢を振りかぶってから、当たるまでの時間（秒）
+  const wedgeParts = {};
+  for (const side of ['left', 'right']) {
+    const dir = side === 'left' ? 1 : -1;                       // 頭（太い側）が向く向き。先は杭のほう
+    const geo = new THREE.BoxGeometry(WEDGE_LENGTH, WEDGE_H, WEDGE_T);
+    geo.translate(-dir * WEDGE_LENGTH / 2, 0, 0);               // 頭の面を x＝0 に
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) > 0.001) pos.setY(i, pos.getY(i) * 0.16);   // 先を細く
+    geo.computeVertexNormals();
+    const clip = [new THREE.Plane(new THREE.Vector3(dir, 0, 0), -dir * (side === 'left' ? TIP_A : TIP_B))];   // フランジの端より杭の側は、描かない
+    wedgeParts[side] = { dir, geo, edges: new THREE.EdgesGeometry(geo), mat: lambert(0xffd27a, { clippingPlanes: clip, emissive: 0x3a2600 }), line: new THREE.LineBasicMaterial({ color: 0x4a3418, clippingPlanes: clip }) };
+  }
   const wedges = [];
+  // くさびを1つ作る。out：フランジの端から出ている長さ、want：その行き先、delay：動き出すまでの時間
+  function makeWedge(key, side, y) {
+    const part = wedgeParts[side];
+    const g = new THREE.Group();
+    const m = new THREE.Mesh(part.geo, part.mat); m.castShadow = true;
+    g.add(m, new THREE.LineSegments(part.edges, part.line));
+    root.add(g);
+    const w = { key, side, g, y, out: wedgeOut(0), want: wedgeOut(0), delay: 0, hits: 0, loose: false };
+    placeWedge(w);
+    return w;
+  }
+  function placeWedge(w) {
+    const dir = wedgeParts[w.side].dir;
+    w.g.position.set((w.side === 'left' ? TIP_A : TIP_B) + dir * w.out, w.y, WEDGE_Z);
+    w.g.rotation.z = w.loose ? dir * 0.16 : 0;                   // 浮いているくさびは、頭が少し下がって見える
+  }
+  // くさびの頭（掛矢を当てる所）
+  const wedgeHead = (w) => ({ x: (w.side === 'left' ? TIP_A : TIP_B) + wedgeParts[w.side].dir * w.out, y: w.y });
+  // 叩いた回数を見た目に移す。増えたときは、掛矢を横から振って、当たった時に奥へ入る
+  function driveWedge(w, hits, loose = false) {
+    const more = hits > w.hits;
+    w.hits = hits; w.want = wedgeOut(hits);
+    if (more) { const h = wedgeHead(w); startHit(h.x, h.y, wedgeParts[w.side].dir); w.delay = HIT_DELAY; w.looseAfter = loose; }
+    else { w.out = w.want; w.delay = 0; w.loose = loose; placeWedge(w); }
+  }
   // 立てかけてある、次の矢板
   const spare = [];
   for (let i = 0; i < 3; i++) {
@@ -600,8 +640,9 @@ export function createWorkView(soil, toolModels = new Map()) {
   const nailMeshes = [];
   const oldWedges = {};
   for (const side of ['left', 'right']) {
-    const m = new THREE.Mesh(wedgeGeo, wood); m.castShadow = true; root.add(m); oldWedges[side] = m;
-    m.position.set(side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, BAY.top + BOARD_H * 0.55, WALL + 0.035 - 2 * 0.022);
+    const w = makeWedge('old' + side, side, BAY.top + BOARD_H * 0.55);
+    w.hits = 2; w.out = w.want = wedgeOut(2); placeWedge(w);       // 1次分のくさびは、打ち終わった形（浮いている側だけ、あとで setOldWedge が出す）
+    oldWedges[side] = w;
   }
 
   // ---- 手に持つ道具 ----
@@ -618,6 +659,17 @@ export function createWorkView(soil, toolModels = new Map()) {
   const UP = new THREE.Vector3(0, 1, 0);
   const AXIS = new THREE.Vector3(); const V = new THREE.Vector3(); const E = new THREE.Euler();
   let swingT = 0;
+  // 掛矢・ハンマーを1回振る動き。{ x, y：当てる所、sx：横から振る向き（0＝手前から）、t }。指を離したあとも、振り終わるまで道具を見せる
+  let hit = null;
+  const HIT_TIME = 0.34;
+  function startHit(x, y, sx = 0) { hit = { x, y, sx, t: 0 }; }
+  // 振りかぶって（当てる所から離れる）→ 当てる → 少しはね返る。返すのは、当てる所からの離れ（m）
+  function hitBack(t) {
+    if (t < 0.09) return 0.24 * sstep(0, 0.09, t);
+    if (t < HIT_DELAY) return 0.24 * (1 - sstep(0.09, HIT_DELAY, t));
+    if (t < 0.2) return 0.035 * Math.sin((t - HIT_DELAY) / (0.2 - HIT_DELAY) * Math.PI);
+    return 0;
+  }
   // スコップ・つるはし・突き棒を1回入れる動き。{ id, x, y, z, t, dur, excav（土を掘り出した）, fresh（この回が始まったばかり）, burst, loaded, released }
   let flash = null;
   const cur = { id: null, held: false, side: false };     // setTool で最後に言われた道具
@@ -706,6 +758,9 @@ export function createWorkView(soil, toolModels = new Map()) {
 
     // 手に持つ道具を、壁の (x, y) に当てて見せる。point が null なら隠す。busy＝使っている最中
     setTool(id, point, busy, dt) {
+      const striker = id === 'kakeya' || id === 'hammer' || id === 'kanazuchi';
+      if (hit) { hit.t += dt; if (hit.t >= HIT_TIME || !striker) hit = null; }
+      if (hit) point = { x: hit.x, y: hit.y };          // 振っている間は、当てる所に道具を見せる（指を離していても）
       cur.id = id; cur.held = !!point; cur.side = !!point && point.z !== undefined;
       const flashOn = !!flash && !point;
       for (const [k, g] of Object.entries(tools)) g.visible = (k === id && !!point) || (flashOn && k === flash.id);
@@ -730,9 +785,15 @@ export function createWorkView(soil, toolModels = new Map()) {
       const wob = busy ? Math.sin(swingT) * 0.03 : 0;
       const lift = id === 'kakeya' || id === 'hammer' ? 0.12 : 0.02;
       g.position.set(point.x + HANDLE.x * wob, point.y + HANDLE.y * wob + (id === 'kakeya' || id === 'hammer' ? -0.02 : 0), (point.z === undefined ? WALL : point.z) + lift + HANDLE.z * wob);
+      if (hit) {
+        // 振る動き：くさびは横から（杭へ向かって）、ほかは手前から
+        const back = hitBack(hit.t);
+        if (hit.sx) { g.position.x += hit.sx * (0.05 + back); g.position.z += back * 0.35 - 0.05; }
+        else g.position.z += back - (hit.t >= HIT_DELAY ? 0.05 : 0.05 * hit.t / HIT_DELAY);
+      }
     },
-    // 掛矢・ハンマーを振った（1回）
-    strike() { swingT += 1; },
+    // 掛矢・ハンマーを振った（1回）。x, y：当てた所（渡せば、振る動きを見せる）
+    strike(x, y) { swingT += 1; if (x !== undefined && !(hit && hit.sx && hit.t < HIT_DELAY)) startHit(x, y, 0); },
     // スコップ・つるはしを1回入れた：その場所に道具を入れる動きを見せる
     dig(id, point) {
       releaseLoad();
@@ -836,7 +897,7 @@ export function createWorkView(soil, toolModels = new Map()) {
     clearBoards() {
       for (const m of fixed) root.remove(m);
       fixed.length = 0;
-      for (const w of wedges) w.m.visible = false;
+      for (const w of wedges) w.g.visible = false;
       for (const m of nailMeshes) root.remove(m);
       nailMeshes.length = 0;
       for (const side of ['left', 'right']) battens[side].visible = false;
@@ -855,12 +916,14 @@ export function createWorkView(soil, toolModels = new Map()) {
     setWedge(row, side, state) {
       const key = row + side;
       let w = wedges.find((k) => k.key === key);
-      if (state < 0) { if (w) w.m.visible = false; return; }
-      if (!w) { w = { key, m: new THREE.Mesh(wedgeGeo, wood) }; w.m.castShadow = true; root.add(w.m); wedges.push(w); }
-      w.m.visible = true;
-      const x = side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03;
-      w.m.position.set(x, boardY(row) + 0.02, WALL + 0.035 - state * 0.022);
+      if (state < 0) { if (w) w.g.visible = false; return; }
+      if (!w) { w = makeWedge(key, side, boardY(row) + 0.02); wedges.push(w); }
+      if (!w.g.visible || state === 0) { w.g.visible = true; w.hits = 0; w.out = w.want = wedgeOut(0); w.delay = 0; placeWedge(w); }
+      if (state > 0) driveWedge(w, state);
     },
+    // くさびの見た目の今の形（確認用）。out：フランジの端から出ている長さ
+    wedgeLook(row, side) { const w = row === 'old' ? oldWedges[side] : wedges.find((k) => k.key === row + side); return w && w.g.visible ? { out: w.out, want: w.want, hits: w.hits, loose: w.loose, x: w.g.position.x } : null; },
+    hitting: () => !!hit,
     wedgePoint: (row, side) => ({ x: side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, y: boardY(row) + 0.02 }),
     // 縦桟木を当てる。row：いちばん下の矢板の段（そこまで伸ばす）
     setBatten(side, row) {
@@ -878,10 +941,19 @@ export function createWorkView(soil, toolModels = new Map()) {
       root.add(m); nailMeshes.push(m);
     },
     // 1次分の最下段のくさび。hits：打ち直した回数（0＝浮いている、2＝締まった）
-    setOldWedge(side, hits) { oldWedges[side].position.z = WALL + 0.035 - Math.min(2, hits) * 0.022 + (hits < 2 ? 0.03 : 0); },
+    setOldWedge(side, hits) { driveWedge(oldWedges[side], Math.min(2, hits), hits < 2); },
     oldWedgePoint: (side) => ({ x: side === 'left' ? TIP_A + 0.03 : TIP_B - 0.03, y: BAY.top + BOARD_H * 0.55 }),
 
     update(dt) {
+      // ---- くさび：掛矢が当たった時に、奥へ入る（少しほこりが立つ）----
+      for (const w of [...wedges, oldWedges.left, oldWedges.right]) {
+        if (w.out === w.want && !w.delay) continue;
+        if (w.delay > 0) { w.delay -= dt; if (w.delay > 0) continue; w.delay = 0; const h = wedgeHead(w); puff(h.x, h.y, WEDGE_Z + 0.04, 0.09, 0.5); }
+        if (w.looseAfter !== undefined) { w.loose = w.looseAfter; w.looseAfter = undefined; }
+        const step = 1.6 * dt;
+        w.out = Math.abs(w.want - w.out) <= step ? w.want : w.out + Math.sign(w.want - w.out) * step;
+        placeWedge(w);
+      }
       // ---- スコップを1回入れる動き ----
       if (flash) {
         const f = flash;

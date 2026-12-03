@@ -23,6 +23,9 @@ import { createSound } from './sound.js';
 import { createLevelJob } from './job2.js';
 import { createPumpJob } from './job3.js';
 import { debugAllowed } from './debugflag.js';
+import { tapTarget, tapEvent } from './tap.js';
+import { nextHand } from './choice.js';
+import { shoulderCarry } from './carry.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
@@ -198,6 +201,7 @@ async function boot() {
     const screw = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.018, 0.016), steel); screw.position.set(0.05, 0.014, 0); band.add(screw);
     models.tools.set('band', band); models.iconTools.set('band', band);
   }
+  scene.three.renderer.localClippingEnabled = true;      // くさびの、フランジの裏へ入った分を描かないため
   const view = createWorkView(soil, models.tools);
   const cutView = createCutView(models.tools);
   scene.add(view.root, cutView.root);
@@ -561,7 +565,7 @@ async function boot() {
     if (event === 'sound') { sound.setMuted(!sound.muted); ui.setSound(!sound.muted); return; }
     if (event === 'order') { ui.showOrder(T.ORDERS[job]); return; }
     if (event === 'bag') { ui.showBag([...worn, ...inventory.list()].map((id) => ({ id, name: toolName(id) })), icons); return; }
-    if (event.startsWith('hand:')) { const id = event.slice(5); hand = id === 'none' ? null : id; sound.play('click'); refresh(); return; }
+    if (event.startsWith('hand:')) { hand = nextHand(hand, event.slice(5)); sound.play('click'); refresh(); return; }
     if (event.startsWith('store:toggle:')) {
       inventory.toggle(event.slice(13)); sound.play('click');
       if (hand && !hasTool(hand)) hand = null;
@@ -658,7 +662,7 @@ async function boot() {
     if (event === 'carry:take') {
       if (!flow.send('carry:take').ok) return;
       ui.bubble('player', T.SPEECH.take); sound.play('whistle');
-      mate.follow = true; mate.path = []; player.setPose('carry'); carried.visible = true;
+      mate.follow = true; mate.path = []; player.setPose('shoulder'); carried.visible = true;
       setTimeout(() => ui.bubble('partner', T.SPEECH.takeOk), 600);
       refresh();
       return;
@@ -861,7 +865,7 @@ async function boot() {
     ui.setInventory(live && mode === 'walk' ? inventory.list().map(toolName) : null, CARRY_MAX);
     const viewItems = live && mode === 'jobview' ? J.handItems() : [];
     if (mode === 'jobview' && hand && !viewItems.some((it) => it.id === hand)) hand = null;
-    ui.setHand({ visible: live && (mode === 'work' || viewItems.length > 0), items: mode === 'jobview' ? viewItems : WORK_TOOLS.filter((id) => hasTool(id)).map((id) => ({ id, label: T.HAND_LABEL[id] })), current: hand });
+    ui.setHand({ visible: live && (mode === 'work' || viewItems.length > 0), items: mode === 'jobview' ? viewItems : WORK_TOOLS.filter((id) => hasTool(id)).map((id) => ({ id, label: T.HAND_LABEL[id] })), current: hand, icons });
   }
 
   // 指の位置（画面の y）→ 道具の先の位置。ふだんは画面の高さの15%だけ上。画面の下の端に近いほど、上げ幅を減らす
@@ -931,7 +935,7 @@ async function boot() {
           let bad = null;
           if (hand === 'hammer') bad = 'ironHammer';
           else if (!handsClear || hands.some((h) => Math.abs(t - h) < HAND_HIT)) bad = 'hitHand';   // 相番者の手がある
-          view.strike();
+          view.strike(tapped.x, tapped.y);
           if (bad) wrong(bad);
           else { fit.hit(t); sound.play('thud'); }
         }
@@ -984,10 +988,10 @@ async function boot() {
         if (lack('nails')) { /* 釘が無い */ } else if (!battens[sd]) note('battenFirst');
         else if (tapped.y > BAY.top + 0.02 && tapped.y < BAY.top + BOARD_H * 1.7) {
           if (old.hits < 2) wrong('looseOld');
-          else if (batten.lapNail(sd)) { view.addNail(sd, view.lapY); view.strike(); sound.play('thud'); }
+          else if (batten.lapNail(sd)) { view.addNail(sd, view.lapY); view.strike(tapped.x, tapped.y); sound.play('thud'); }
         } else {
           const at = Math.floor((BAY.top - tapped.y) / BOARD_H);       // 押した所の矢板（0＝いちばん上）
-          if (batten.nail(sd, at)) { view.addNail(sd, boardY(at)); view.strike(); sound.play('thud'); }
+          if (batten.nail(sd, at)) { view.addNail(sd, boardY(at)); view.strike(tapped.x, tapped.y); sound.play('thud'); }
         }
       } else if (w.tapped && !hand) {
         if (!lack('batten')) lack('nail');
@@ -1125,6 +1129,11 @@ async function boot() {
     if (fit && flow.state === 's8_back') {
       const b = fit.back(); const full = fit.result().voidLeft <= 0;
       at('void', MID, boardY(flow.row) - 0.2, full ? T.BACK.done : T.BACK.label(Math.round(b.filled * 100), Math.round(b.packed * 100)), full ? 'good' : 'label');
+      // くさび：置く所 → 叩いた回数 → 締まった、を左右それぞれに出す
+      if (full) for (const sd of ['left', 'right']) {
+        const n = fit.wedgeState(sd); const x = sd === 'left' ? TIP_A + 0.2 : TIP_B - 0.2;
+        at('wedge' + sd, x, boardY(flow.row) + 0.17, n < 0 ? T.WEDGE.put : n < 2 ? T.WEDGE.hit(n) : T.WEDGE.done, n < 0 ? 'hint' : n < 2 ? 'label' : 'good');
+      }
     }
     if (flow.state === 's9_check' || flow.state === 's10_report') {
       for (const c of T.CHECKS) {
@@ -1208,7 +1217,14 @@ async function boot() {
         if (nx === d.endX) { dumpRun = null; d.done(); }
       }
 
+      const tap = input.readTap();
       if (mode === 'walk' && !ui.panel && !busy && live) {
+        // 車・倉庫そのものを押した：そばにいれば、装備・道具を選ぶ画面を開く
+        if (tap) {
+          const ray = scene.ray(tap.x, tap.y);
+          const r = tapEvent(tapTarget(ray.o, ray.d), walker.pos);
+          if (r && r.event) act(r.event); else if (r) note(r.note);
+        }
         const inp = input.readWalk(dt);
         const stepFrom = { x: walker.pos.x, z: walker.pos.z };
         walker.step(inp, dt, { carrying: flow.carrying, heavy: heavy() });
@@ -1293,13 +1309,10 @@ async function boot() {
         boss.walk(bossAt.walked * 3.2, bd > 0.03 ? 1 : 0);
       }
       if (carried.visible) {
-        // 矢板は、自分の体の前に横向きに持つ
-        const fx = Math.sin(walker.facing); const fz = -Math.cos(walker.facing);
-        // 手の上にのせる（手の下にぶら下がって見えないように、両手のいちばん高い所に板の下の面を合わせる）
-        const top = player.handsTop ? player.handsTop() : null;
-        if (top) carried.position.set(top.x + fx * 0.1, top.y + 0.032, top.z + fz * 0.1);
-        else carried.position.set(walker.pos.x + fx * 0.38, py + 1.0, walker.pos.z + fz * 0.38);
-        carried.rotation.y = -walker.facing;
+        // 矢板は、右肩に担いで、右手で押さえる。長手を歩く向きにそろえる。左手は空けておく（carry.js）
+        const c = shoulderCarry(player.shoulder(), walker.facing);
+        carried.position.set(c.x, c.y, c.z);
+        carried.rotation.set(0, c.yaw, c.tilt);
       }
 
       // 立ち位置を選ぶ引いた視点では、手前に立っている相番者が画面をふさぐので、その間だけ見せない

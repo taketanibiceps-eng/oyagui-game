@@ -28,6 +28,10 @@ export async function loadModels() {
   return { worker: people ? people.getObjectByName('Worker') : null, hoe, tools: toolMap, iconTools: iconMap, props: propMap };
 }
 
+// 肩に担ぐとき：右のひじを横へ張り、ひじから先を前・内へ回して、手を板の上（肩の少し前）にのせる。
+// [上腕の rotation.x, 上腕の rotation.z（－が外）, ひじの曲げ]。腕の長さ（上腕0.285m・ひじから先0.44m）から計算で出し、画面で確かめた
+const SHOULDER_ARM = [-0.45, -1.4, -2.0];
+
 // 作業員。向きの決まり：+z が前。脚と腕は、付け根で前後に振れる
 // colors：{ vest, wear, helmet, skin }（指定した物だけ色を変える）
 export function personFromModel(template, colors = {}) {
@@ -61,18 +65,23 @@ export function personFromModel(template, colors = {}) {
       // 足を前へ運ぶ間（ももが後ろから前へ動く間）は、ひざを曲げて足を上げる
       bend(shinL, (0.06 + 0.95 * Math.max(0, -c)) * amount);
       bend(shinR, (0.06 + 0.95 * Math.max(0, c)) * amount);
-      if (!person.pose) {
-        // 腕は、同じ側の足と逆に振る。前へ出るときに、ひじが深く曲がる
-        armL.rotation.set(-0.42 * s * amount, 0, 0); armR.rotation.set(0.42 * s * amount, 0, 0);
+      // 腕は、同じ側の足と逆に振る。前へ出るときに、ひじが深く曲がる。肩に担いでいる間（'shoulder'）は、空いている左手だけ振る
+      if (!person.pose || person.pose === 'shoulder') {
+        armL.rotation.set(-0.42 * s * amount, 0, 0);
         bend(foreL, -(0.12 + (0.3 + 0.3 * Math.max(0, s)) * amount));
+      }
+      if (!person.pose) {
+        armR.rotation.set(0.42 * s * amount, 0, 0);
         bend(foreR, -(0.12 + (0.3 + 0.3 * Math.max(0, -s)) * amount));
       }
     },
     // null＝歩きに合わせて振る／'carry'＝体の前で物を持つ／'raise'＝右手を上げる／'work'＝両手を前へ出す
+    // 'shoulder'＝右肩に担いだ物を、右手で上から押さえる（左手は空けて、歩きに合わせて振る）
     setPose(name) {
       person.pose = name;
       if (name === 'carry') { armL.rotation.set(-0.5, 0, 0); armR.rotation.set(-0.5, 0, 0); bend(foreL, -1.15); bend(foreR, -1.15); }
       else if (name === 'raise') { armL.rotation.set(0, 0, 0); armR.rotation.set(-2.6, 0, 0); bend(foreL, -0.12); bend(foreR, -0.3); }
+      else if (name === 'shoulder') { armL.rotation.set(0, 0, 0); armR.rotation.set(SHOULDER_ARM[0], 0, SHOULDER_ARM[1]); bend(foreL, -0.12); bend(foreR, SHOULDER_ARM[2]); }
       else if (name === 'work') { armL.rotation.set(-0.95, 0, 0); armR.rotation.set(-1.05, 0, 0); bend(foreL, -0.7); bend(foreR, -0.75); }
       else { armL.rotation.set(0, 0, 0); armR.rotation.set(0, 0, 0); bend(foreL, -0.12); bend(foreR, -0.12); }
     },
@@ -84,6 +93,9 @@ export function personFromModel(template, colors = {}) {
       box.makeEmpty(); box.expandByObject(foreL); box.expandByObject(foreR);
       return { x: (box.min.x + box.max.x) / 2, y: box.max.y, z: (box.min.z + box.max.z) / 2 };
     },
+    // 右肩の付け根（世界の位置）。肩に担ぐ物を置くのに使う
+    shoulder() { root.updateMatrixWorld(true); return armR.getWorldPosition(new THREE.Vector3()); },
+    arms: { left: armL, right: armR },
     jointed: !!(shinL && foreL),
   };
   person.setPose(null);

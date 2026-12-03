@@ -138,6 +138,14 @@ export function createScene(canvas) {
       const rect = canvas.getBoundingClientRect();
       return { x: rect.left + ((tmp.x + 1) / 2) * rect.width, y: rect.top + ((1 - tmp.y) / 2) * rect.height, behind: tmp.z > 1 };
     },
+    // 画面の点から、奥へ伸ばした線（o：始まり、d：向き）
+    ray(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const o = raycaster.ray.origin; const d = raycaster.ray.direction;
+      return { o: { x: o.x, y: o.y, z: o.z }, d: { x: d.x, y: d.y, z: d.z } };
+    },
     // 画面の点から、x＝planeX の面（壁に直角な面）の上の (z, y) を出す
     sidePoint(clientX, clientY, planeX) {
       const rect = canvas.getBoundingClientRect();

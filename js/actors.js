@@ -38,7 +38,8 @@ export function makePerson({ wear = 0x3d4a5c, vest = 0xf2c21a, helmet = 0xffffff
     walk(phase, amount) {
       const s = Math.sin(phase) * 0.6 * amount;
       legL.rotation.x = s; legR.rotation.x = -s;
-      if (!person.pose) { armL.rotation.x = -s * 0.7; armR.rotation.x = s * 0.7; armL.rotation.z = 0; armR.rotation.z = 0; }
+      if (!person.pose || person.pose === 'shoulder') { armL.rotation.x = -s * 0.7; armL.rotation.z = 0; }      // 肩に担いでいる間は、空いている左手だけ振る
+      if (!person.pose) { armR.rotation.x = s * 0.7; armR.rotation.z = 0; }
     },
     pose: null,
     // 腕の形：null＝歩きに合わせて振る／'carry'＝前で物を持つ／'raise'＝右手を上げる（合図・声かけ）／'work'＝前へ出す
@@ -46,10 +47,13 @@ export function makePerson({ wear = 0x3d4a5c, vest = 0xf2c21a, helmet = 0xffffff
       person.pose = name;
       if (name === 'carry') { armL.rotation.set(-1.0, 0, 0.12); armR.rotation.set(-1.0, 0, -0.12); }
       else if (name === 'raise') { armL.rotation.set(0, 0, 0); armR.rotation.set(-2.7, 0, -0.15); }
+      else if (name === 'shoulder') { armL.rotation.set(0, 0, 0); armR.rotation.set(-2.6, 0, 0.35); }      // 右肩に担いだ物を、右手で押さえる（ひじの無い仮の形なので、板のわきへ腕を上げるだけ）
       else if (name === 'work') { armL.rotation.set(-1.25, 0, 0.2); armR.rotation.set(-1.4, 0, -0.2); }
       else { armL.rotation.set(0, 0, 0); armR.rotation.set(0, 0, 0); }
     },
     place(x, y, z, facing) { root.position.set(x, y, z); if (facing !== undefined) root.rotation.y = Math.PI - facing; },
+    // 右肩の付け根（世界の位置）
+    shoulder() { root.updateMatrixWorld(true); return armR.getWorldPosition(new THREE.Vector3()); },
   };
   return person;
 }

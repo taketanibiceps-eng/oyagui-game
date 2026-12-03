@@ -18,6 +18,11 @@ const TAMP = 0.34;                 // 突き棒で1回突いて締まる量
 const GRIP_EDGE = 0.12;            // 端からこの割合より内側を持つ
 const SWING_CLEAR = 0.005;         // 回し入れるときに要る余裕
 const DRIVE_HITS = 2;              // くさびを叩き込む回数
+// くさびの見た目（画面で分かるように、杭に向けて横へ打ち込む形にしてある）
+export const WEDGE_LENGTH = 0.22;                 // くさびの全長（m）
+const WEDGE_OUT = [0.18, 0.11, 0.045];            // フランジの端から出ている長さ：置いたとき → 1回叩く → 2回叩く（打ち終わり）
+// 叩いた回数から、出ている長さ。叩くたびに短くなる（フランジの裏へ入る）
+export function wedgeOut(hits) { return WEDGE_OUT[Math.max(0, Math.min(DRIVE_HITS, hits))]; }
 
 // 杭の間（フランジの端から端）の空き。現場ごとに少しずつ違う
 export function gapFor(seed) {
