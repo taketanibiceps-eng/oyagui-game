@@ -22,6 +22,7 @@ import { createUI } from './ui.js';
 import { createSound } from './sound.js';
 import { createLevelJob } from './job2.js';
 import { createPumpJob } from './job3.js';
+import { debugAllowed } from './debugflag.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
@@ -85,8 +86,9 @@ async function boot() {
   }
   const params = new URLSearchParams(location.search);
   const seed = Number(params.get('seed')) || (1 + Math.floor(Math.random() * 9));
-  const unsafeLimit = params.has('debug') && params.has('nolimit') ? Infinity : UNSAFE_LIMIT;   // 確認用：退場にしない
-  const fast = params.has('fast');                // 確認用：円陣の会話を速く進める
+  const debug = debugAllowed(location.search, location.hostname);   // 確認用の入口は、手元のパソコンで開いたときだけ
+  const unsafeLimit = debug && params.has('nolimit') ? Infinity : UNSAFE_LIMIT;   // 確認用：退場にしない
+  const fast = debug && params.has('fast');                // 確認用：円陣の会話を速く進める
   const soil = createSoil(seed);
   const gap = gapFor(seed);
   const inventory = createInventory();          // いま持って歩いている道具（倉庫の物）
@@ -1160,7 +1162,7 @@ async function boot() {
     if (probe.slow >= 2) { probe.done = true; scene.setQuality('low'); }
   }
 
-  if (params.has('debug')) {
+  if (debug) {
     window.__game = {
       flow, walker, inventory, stash, worn, soil, view, cutView, ui, scene, input, sound, act, gap, seed, probe, done, checks, mate, battens, lap, old,
       models: { worker: !!models.worker, hoe: !!models.hoe, tools: models.tools.size },
