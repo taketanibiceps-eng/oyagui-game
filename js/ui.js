@@ -1,7 +1,7 @@
 // 操作画面（3Dの上に重ねる DOM）。帯、ボタン、持ち物、吹き出し、止めて出す文、倉庫、結果。
 // 説明文は自動では出さない。出すのは「説明」を押したときだけ。
 
-import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BAG, RESULT } from './text.js';
+import { BUTTON, TITLE, INTRO, CONTROLS, ROTATE, MISTAKE_TITLE, ORDER, STORE, BAG, RESULT, GUIDE_LEAD, guideLeft, LIFE_NAME, SAFETY_NAME, safetyPlus } from './text.js';
 import { PAD } from './input.js';
 import { splitButtons } from './choice.js';
 
@@ -18,6 +18,9 @@ const ARM_DELAY_MS = 400;    // ボタンが出てから受け付けるまでの
 const EXTRA_PICS = {
   block: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 64"><g stroke="#3d4248" stroke-width="2.5" stroke-linejoin="round"><path d="M10 26 L58 16 L88 24 L40 36 Z" fill="#c9cdd1"/><path d="M10 26 L40 36 V56 L10 46 Z" fill="#a4a9af"/><path d="M40 36 L88 24 V44 L40 56 Z" fill="#8d9399"/><path d="M26 27 L40 24 L50 27 L36 30 Z M52 22 L66 19 L76 22 L62 25 Z" fill="#5d6268"/></g></svg>'),
 };
+
+// ライフの印（ハート）
+const HEART = '<svg viewBox="0 0 24 22" width="19" height="17" aria-hidden="true"><path d="M12 20.5 C4.5 14.6 1.5 11 1.5 7 A5.2 5.2 0 0 1 12 4.6 A5.2 5.2 0 0 1 22.5 7 C22.5 11 19.5 14.6 12 20.5 Z" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
 // 退場の画面に出す、元請けの顔（鬼の形相）
 const ANGRY_FACE = '<svg viewBox="0 0 120 104" width="92" height="80" aria-hidden="true">' + '<circle cx="60" cy="62" r="38" fill="#d8281e" stroke="#1a1a1a" stroke-width="3"/>' + '<path d="M20 52 A40 40 0 0 1 100 52 L108 57 L12 57 Z" fill="#ffffff" stroke="#1a1a1a" stroke-width="3" stroke-linejoin="round"/>' + '<path d="M30 62 L54 73 M90 62 L66 73" stroke="#1a1a1a" stroke-width="6" stroke-linecap="round"/>' + '<circle cx="46" cy="76" r="5" fill="#ffffff"/><circle cx="74" cy="76" r="5" fill="#ffffff"/>' + '<circle cx="47" cy="76" r="2.2" fill="#1a1a1a"/><circle cx="73" cy="76" r="2.2" fill="#1a1a1a"/>' + '<path d="M42 92 Q60 82 78 92 L75 98 Q60 91 45 98 Z" fill="#ffffff" stroke="#1a1a1a" stroke-width="2.5" stroke-linejoin="round"/>' + '<path d="M52 90 V95 M60 88.5 V93.5 M68 90 V95" stroke="#1a1a1a" stroke-width="1.6"/>' + '<path d="M104 22 l8 -6 M108 30 l10 0 M100 14 l2 -9" stroke="#d8281e" stroke-width="4" stroke-linecap="round"/>' + '<path d="M16 22 l-8 -6 M12 30 l-10 0 M20 14 l-2 -9" stroke="#d8281e" stroke-width="4" stroke-linecap="round"/>' + '</svg>';
@@ -36,6 +39,11 @@ export function createUI(root, onAction, { screenPos } = {}) {
   tools.append(helpBtn, soundBtn, orderBtn);
   const timer = el('div', 'timer');
   const chip = el('div', 'chip');
+  const status = el('div', 'status');       // ライフ（不安全行動で減る）と、安全スコア（安全な行いで増える）
+  const livesBox = el('span', 'lives'); const safeBox = el('span', 'safe');
+  status.append(livesBox, safeBox);
+  const guide = el('div', 'guide');         // 次に行く所（歩いているとき）
+  const pluses = el('div', 'pluses');       // 安全スコアが増えたときの演出
   const toast = el('div', 'toast');
   const bar = el('div', 'bar');
   const ask = el('div', 'ask');             // 画面の真ん中に出す選択（挙手・左右の確認）
@@ -50,8 +58,8 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const bubbles = el('div', 'bubbles');
   const overlay = el('div', 'overlay');
   const rotate = el('div', 'rotate', ROTATE);
-  root.append(marks, bubbles, band, tools, timer, chip, toast, bar, ask, hand, side, inventory, stick, lookpad, overlay, rotate);
-  for (const n of [band, tools, timer, chip, toast, hand, side, inventory, stick, lookpad, overlay]) n.hidden = true;
+  root.append(marks, bubbles, band, tools, timer, chip, status, guide, toast, bar, ask, hand, side, inventory, stick, lookpad, pluses, overlay, rotate);
+  for (const n of [band, tools, timer, chip, status, guide, toast, hand, side, inventory, stick, lookpad, overlay]) n.hidden = true;
   let lastSide = '';
 
   let armedAt = 0;
@@ -63,6 +71,7 @@ export function createUI(root, onAction, { screenPos } = {}) {
   const liveBubbles = new Set();
   const markNodes = new Map();
   let storeButtons = null; let storeHeld = null; let storeLabel = STORE.held; let storeMax = 0;
+  let lastLives = null; let lastSafety = null; let lastGuide = '';
 
   function button(label, kind, handler) {
     const b = el('button', 'btn btn-' + kind, label);
@@ -107,6 +116,53 @@ export function createUI(root, onAction, { screenPos } = {}) {
     setSound(on) { soundBtn.textContent = on ? BUTTON.soundOn : BUTTON.soundOff; },
     setTimer(text) { timer.hidden = text === null; if (text !== null && timer.textContent !== text) timer.textContent = text; },
     setChip(text) { chip.hidden = !text; if (text && chip.textContent !== text) chip.textContent = text; },
+
+    // ライフ（ハート）。n：残り、max：はじめの数。null で隠す。減ったときは、減ったハートを揺らして消す
+    setLives(n, max = 3) {
+      status.hidden = n === null;
+      if (n === null || n === lastLives) { if (n === null) lastLives = null; return; }
+      const lost = lastLives !== null && n < lastLives;
+      lastLives = n;
+      livesBox.textContent = '';
+      livesBox.title = LIFE_NAME; livesBox.setAttribute('aria-label', LIFE_NAME + ' ' + n + '／' + max);
+      livesBox.dataset.lives = String(n);
+      for (let i = 0; i < max; i++) {
+        const h = el('span', 'life' + (i < n ? '' : ' is-lost') + (lost && i === n ? ' is-losing' : ''));
+        h.innerHTML = HEART;
+        livesBox.append(h);
+      }
+      if (lost) { status.classList.remove('is-hit'); void status.offsetWidth; status.classList.add('is-hit'); }
+    },
+    // 安全スコア。増えたときは、数字をはずませる
+    setSafety(score) {
+      if (score === lastSafety) return;
+      const up = lastSafety !== null && score > lastSafety;
+      lastSafety = score;
+      safeBox.textContent = '';
+      safeBox.append(el('span', 'safe-name', SAFETY_NAME[0]), el('span', 'safe-name safe-long', SAFETY_NAME[1]), el('span', 'safe-num', String(score)));
+      safeBox.dataset.score = String(score);
+      if (up) { safeBox.classList.remove('is-up'); void safeBox.offsetWidth; safeBox.classList.add('is-up'); }
+    },
+    // 安全な行いができた：「＋10 装備よし」を、画面の上のほうに浮かべる
+    pluses: [],
+    plus(points, word) {
+      ui.pluses.push({ points, word });
+      const p = el('div', 'plus');
+      p.append(el('b', '', safetyPlus(points)), el('span', '', word));
+      pluses.append(p);
+      setTimeout(() => p.remove(), 2000);
+    },
+    // 次に行く所。text：することの一言、meters：そこまでの道のり。null で隠す
+    setGuide(text, meters = 0) {
+      guide.hidden = !text;
+      if (!text) { lastGuide = ''; return; }
+      const left = guideLeft(Math.round(meters));
+      const key = text + '|' + left;
+      if (key === lastGuide) return;
+      lastGuide = key;
+      guide.textContent = '';
+      guide.append(el('span', 'guide-lead', GUIDE_LEAD), el('span', 'guide-text', text), el('span', 'guide-left', left));
+    },
 
     // 右上のボタン。同じ並びなら作り直さない。挙手・左右の確認だけは、画面の真ん中に出す（choice.js）
     setButtons(items) {

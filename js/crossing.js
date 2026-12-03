@@ -24,10 +24,10 @@ export function createCrossing(route = CAR_ROUTE) {
       return 'away';
     },
     forget() { C.right = false; C.left = false; C.age = 0; },
-    // 歩いている間、毎回呼ぶ。hit：確かめずに車両通路へ入った
+    // 歩いている間、毎回呼ぶ。hit：確かめずに車両通路へ入った、safe：止まって左右を確かめてから、渡り始めた
     update(pos, moving, dt) {
       const zone = C.zoneOf(pos); const prev = C.zone;
-      let hit = false;
+      let hit = false; let safe = false;
       if (zone === 'kerb') {
         if (prev === 'road') C.forget();                       // 渡り終わった
         C.still = moving ? 0 : C.still + dt;
@@ -36,10 +36,10 @@ export function createCrossing(route = CAR_ROUTE) {
         C.forget(); C.still = 0;
       } else {
         C.still = 0;
-        if (prev !== 'road') hit = !C.clear;
+        if (prev !== 'road') { hit = !C.clear; safe = C.clear; }
       }
       C.zone = zone;
-      return { hit };
+      return { hit, safe };
     },
     // 止まって、その向きを確かめる
     check(side) {

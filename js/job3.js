@@ -5,6 +5,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import * as T from './text.js';
 import { PIT, BLOCKS, PLACES } from './world.js';
 import { createPump, HOSE_LENGTH } from './pump.js';
+import { pumpPlace } from './guide.js';
 
 const FLOOR = -PIT.depth;
 const SUMP = BLOCKS.find((b) => b.id === 'sump');
@@ -182,6 +183,16 @@ export function createPumpJob(env) {
       if (pump.laying) return T.PUMP.hose(Math.max(0, Math.floor(HOSE_LENGTH - pump.laid)));
       return pump.lowered ? T.PUMP.water(Math.round(pump.water * 100)) : '';
     },
+    // ガイドの行き先
+    guide() {
+      const where = pumpPlace(pump.step, { powered: env.powered(), mateBusy: env.mateBusy() });
+      if (!where) return null;
+      if (where === 'kink') {
+        const i = pump.kinks.findIndex((k) => !k.fixed);
+        return kinkAt[i] ? { point: { x: kinkAt[i].x, z: kinkAt[i].z, level: 'ground' } } : null;
+      }
+      return { place: where };
+    },
     // 歩いているときに、ボタンを出し直す合図（中身が変わったら出し直す）
     key: () => key,
 
@@ -233,7 +244,7 @@ export function createPumpJob(env) {
         const r = pump.lower(event.slice(8));
         if (r.mistake) { await env.wrong(r.mistake); return; }
         if (r.note) { env.note(r.note); return; }
-        if (r.ok) { lowerT = 0; sound.play('click'); env.setHand(null); }
+        if (r.ok) { lowerT = 0; sound.play('click'); env.setHand(null); env.safe('ropeLower'); }
       } else if (event === 'j:run') {
         if (env.powered() && !env.mateHome()) { env.note('mateAway'); return; }
         const r = pump.run({ powered: env.powered() });

@@ -188,7 +188,7 @@ export const MISTAKE = {
 export const MISTAKE_TITLE = '作業を止めます';
 export const penaltyLine = (seconds) => '時間に ' + seconds + ' 秒足します。';
 // 不安全行動の回数（止める画面に出す）
-export const unsafeLine = (n, max) => '不安全行動 ' + n + '回目（' + max + '回で退場）';
+export const unsafeLine = (n, max) => '不安全行動 ' + n + '回目。ライフが1つ減りました（残り ' + Math.max(0, max - n) + '。0で退場）';
 
 // 間違いではない知らせ（時間は足さない）
 export const NOTE = {
@@ -419,6 +419,7 @@ export const CHECK_OK = '確認よし';
 export const RESULT = {
   title: '結果',
   time: (text) => 'かかった時間　' + text,
+  safety: (points) => '安全スコア　' + points + ' 点',
   penalty: (mistakes, extra, seconds) => '手順の間違い ' + mistakes + ' 回、要らない道具 ' + extra + ' 個（＋' + seconds + ' 秒）',
   noPenalty: '手順の間違いなし、要らない道具なし',
   extra: (names) => '要らなかった道具：' + names.join('、'),
@@ -547,3 +548,36 @@ export const WEDGE = { put: '● ここにくさびを置く', hit: (n) => '掛�
 export const BACK = { label: (fill, pack) => '裏込め：土 ' + fill + ' %・突き固め ' + pack + ' %', done: '裏込め よし' };
 export const LOADING = '読み込み中…';
 export const NO_WEBGL = 'この端末では表示できません。別のブラウザか、別の端末で開いてください。';
+
+// ---- 次に行く所のガイド（歩いているとき、画面の左に出す） ----
+export const GUIDE = {
+  car: '車で、装備を着ける',
+  store: '倉庫で、道具を選ぶ',
+  fetch: '道具置き場へ、道具を取りに行く',
+  bay: '昇降階段を下りて、杭の間（作業場所）へ',
+  power: '相番者に、電源の接続を頼む',
+  cut: '作業台で、矢板を切る',
+  take: '作業台で、切った矢板を持つ',
+  carry: '矢板を、杭の間（作業場所）へ運ぶ',
+  work: '杭の間（作業場所）へ行く',
+  report: '作業主任者へ報告する',
+};
+export const GUIDE_LEAD = '次：';
+export const guideLeft = (m) => (m < 2 ? 'ここ' : 'あと ' + m + 'm');
+// ---- ライフと安全スコア ----
+export const LIFE_NAME = 'ライフ';
+export const SAFETY_NAME = ['安全', 'スコア'];      // 画面がせまいときは、前の語だけ出す
+export const safetyPlus = (points) => '＋' + points;
+// 安全な行いができたときに出す言葉（safety.js の SAFE と同じ名前）
+export const SAFE_WORD = {
+  declare: '資格を申告した',
+  gear: '装備よし',
+  tools: '道具よし',
+  cross: '一旦停止・左右よし',
+  askPower: '有資格者に頼んだ',
+  sawCheck: '丸のこの点検よし',
+  handsOff: '声かけよし',
+  sigStop: '合図で重機を止めた',
+  sigGo: '範囲の外から合図',
+  ropeLower: 'ロープで吊り下ろした',
+};

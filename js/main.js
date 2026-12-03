@@ -26,6 +26,10 @@ import { debugAllowed } from './debugflag.js';
 import { tapTarget, tapEvent } from './tap.js';
 import { nextHand } from './choice.js';
 import { shoulderCarry } from './carry.js';
+import { goalFor } from './guide.js';
+import { routeTo, pathLength } from './route.js';
+import { createGuideView } from './guideview.js';
+import { createSafety, toolsAward, gearAward } from './safety.js';
 
 const canvas = document.getElementById('stage');
 const uiRoot = document.getElementById('ui');
@@ -224,6 +228,13 @@ async function boot() {
   let busy = false;                // 文を出して止めている・切り替えの途中
   let tbmAsk = false;              // 円陣で、丸のこの資格を聞かれている所
   let gearWarned = false;          // 装備が足りないまま作業を始めようとして、止められたか
+  let gearDone = false;            // 車で、装備の画面を一度閉じたか（ガイドが、車の次へ進む）
+  const safety = createSafety();   // 安全スコア（安全な行いで増える）
+  const toolAwarded = [];          // 「道具よし」の点を付けた道具
+  const guideView = createGuideView();
+  scene.add(guideView.root);
+  let guide = null;                // 今のガイド：{ key, text, at, path }
+  let guideFrom = null; let guideKey = ''; let guideWait = 0;
   let lastSafe = { ...walker.pos };     // 旋回範囲の外にいた、最後の場所
   let lastOff = { ...walker.pos };      // のり面の外にいた、最後の場所
   let lastResult = null;
@@ -343,6 +354,42 @@ async function boot() {
     busy = false;
     badEnd('ejected');
   }
+  // 安全な行いができた：安全スコアを足して、演出を出す（1回きりの物の2回目は、何もしない）
+  function plus(id) {
+    const n = safety.add(id);
+    if (n <= 0) return;
+    ui.setSafety(safety.score);
+    ui.plus(n, T.SAFE_WORD[id]);
+    sound.play('plus');
+  }
+  // 次に行く所（歩いているときだけ）。行き先と、そこですることの一言
+  function guideGoal() {
+    const g = goalFor({
+      job, state: flow.state, worn, held: J ? [...inventory.list(), ...spent] : inventory.list(), stash,
+      gearDone, powered, mateBusy: !!mate.task, carrying: flow.carrying, jplace: J ? J.guide() : null,
+    });
+    if (!g) return null;
+    const at = g.point || (g.place === 'mate' ? { x: mate.x, z: mate.z, level: 'ground' } : PLACES[g.place]);
+    return { key: g.key + ':' + (g.place || 'point'), at, text: g.key === 'job' ? J.label() : T.GUIDE[g.key] };
+  }
+  // ガイドを今の場面に合わせる。道順は、動いたとき・行き先が変わったとき・少し時間がたったときに引き直す
+  function updateGuide(dt, on) {
+    const g = on ? guideGoal() : null;
+    if (!g) { guide = null; guideKey = ''; guideView.set(null, null); ui.setGuide(null); guideView.update(dt); return; }
+    guideWait -= dt;
+    const moved = !guideFrom || Math.hypot(walker.pos.x - guideFrom.x, walker.pos.z - guideFrom.z) > 0.5;
+    if (!guide || g.key !== guideKey || moved || guideWait <= 0) {
+      const working = !J || J.hoeWorking();
+      const avoid = working ? [{ x: hoe.root.position.x, z: hoe.root.position.z, r: HOE.radius + 0.4 }] : [];
+      guide = { ...g, path: routeTo(walker.pos, g.at, { avoid }) };
+      guideKey = g.key; guideFrom = { ...walker.pos }; guideWait = 0.5;
+    } else { guide.at = g.at; guide.text = g.text; }
+    if (guide.path) guide.path[0] = { x: walker.pos.x, z: walker.pos.z };
+    const left = guide.path ? pathLength(guide.path) : Math.hypot(walker.pos.x - g.at.x, walker.pos.z - g.at.z);
+    guideView.set(g.at, guide.path);
+    ui.setGuide(g.text, left);
+    guideView.update(dt);
+  }
   // 手順の間違い：数えて、止めて理由を見せる
   const wrong = (name) => { flow.send('mistake:' + name); return mistake(name); };
   const note = (key) => ui.toast(T.NOTE[key]);
@@ -449,12 +496,12 @@ async function boot() {
     const j = judge(job, allTaken());
     const g = judgeGear(worn, job);
     const s = score({ leftover: f.leftover, seconds: elapsed, mistakes: flow.mistakes, extraTools: j.extra.length + g.wrong.length, job });
-    const lines = [T.RESULT.time(formatTime(elapsed))];
+    const lines = [T.RESULT.time(formatTime(elapsed)), T.RESULT.safety(safety.score)];
     lines.push(flow.mistakes || j.extra.length ? T.RESULT.penalty(flow.mistakes, j.extra.length, flow.mistakes * MISTAKE_SECONDS + j.extra.length * EXTRA_SECONDS) : T.RESULT.noPenalty);
     if (j.extra.length) lines.push(T.RESULT.extra(j.extra.map(toolName)));
     if (g.wrong.length) lines.push(T.RESULT.gear(g.wrong.map(toolName), g.penaltySeconds));
     lines.push(...f.lines);
-    lastResult = { ...s, lines, extra: j.extra, wrongGear: g.wrong };
+    lastResult = { ...s, lines, extra: j.extra, wrongGear: g.wrong, safety: safety.score };
     sound.play('result', s.rank);
     ui.showResult({ rank: s.rank, lines });
   }
@@ -466,7 +513,7 @@ async function boot() {
     const j = judge('job1', allTaken());
     const g = judgeGear(worn);
     const s = score({ leftover, seconds: elapsed, mistakes: flow.mistakes, extraTools: j.extra.length + g.wrong.length });
-    const lines = [T.RESULT.time(formatTime(elapsed))];
+    const lines = [T.RESULT.time(formatTime(elapsed)), T.RESULT.safety(safety.score)];
     lines.push(flow.mistakes || j.extra.length ? T.RESULT.penalty(flow.mistakes, j.extra.length, flow.mistakes * MISTAKE_SECONDS + j.extra.length * EXTRA_SECONDS) : T.RESULT.noPenalty);
     if (j.extra.length) lines.push(T.RESULT.extra(j.extra.map(toolName)));
     if (g.wrong.length) lines.push(T.RESULT.gear(g.wrong.map(toolName), g.penaltySeconds));
@@ -481,7 +528,7 @@ async function boot() {
       lines.push(T.RESULT.board(i + 1, bad.length ? bad : [T.RESULT.boardGood]));
     });
     lines.push(T.RESULT.under(formatTime(underFace)));
-    lastResult = { ...s, lines, extra: j.extra, wrongGear: g.wrong, soil: left, qualities };
+    lastResult = { ...s, lines, extra: j.extra, wrongGear: g.wrong, soil: left, qualities, safety: safety.score };
     sound.play('result', s.rank);
     ui.showResult({ rank: s.rank, lines });
   }
@@ -544,6 +591,7 @@ async function boot() {
     gearReady: () => gearReady(), enterView: () => enterView(), exitView: () => exitWork(),
     zone: () => zoneOf(walker.pos.x, walker.pos.z), powered: () => powered, hand: () => hand, setHand: (id) => { hand = id; },
     mateHome: () => !mate.task && mate.path.length === 0,
+    mateBusy: () => !!mate.task, safe: (id) => plus(id),
   };
 
   async function act(event) {
@@ -559,7 +607,7 @@ async function boot() {
     if (event === 'retry') { location.reload(); return; }
     sound.unlock();
     if (busy) return;
-    if (event === 'tbm:declare') { if (!tbmAsk) return; tbmAsk = false; await afterDeclare(); return; }
+    if (event === 'tbm:declare') { if (!tbmAsk) return; tbmAsk = false; plus('declare'); await afterDeclare(); return; }
     if (event === 'tbm:silent') { if (!tbmAsk) return; tbmAsk = false; await wrong('noDeclare'); await afterDeclare(); return; }
     if (event === 'help') { ui.showHelp(T.helpFor(flow.state, { job })); return; }
     if (event === 'sound') { sound.setMuted(!sound.muted); ui.setSound(!sound.muted); return; }
@@ -573,7 +621,16 @@ async function boot() {
       return;
     }
     if (event === 'store:done' || event === 'stash:done' || event === 'gear:done') {
-      if (event === 'gear:done') { vanState.target = 0; sound.play('thud'); }       // バックドアを閉める
+      if (event === 'gear:done') {
+        vanState.target = 0; sound.play('thud');       // バックドアを閉める
+        gearDone = true;
+        if (gearAward(worn, job)) plus('gear');        // 要る物を全部、違う物なしで着けた
+      }
+      if (event === 'store:done') {
+        // 要る道具だけを選んで倉庫を出た（新しく持った「要る道具」があるとき）
+        const fresh = toolsAward(job, inventory.list(), toolAwarded);
+        if (fresh.length) { toolAwarded.push(...fresh); plus('tools'); }
+      }
       refresh();
       return;
     }
@@ -648,6 +705,7 @@ async function boot() {
       }
       if (job === 'job1' && lack('cord')) return;
       ui.bubble('player', T.SPEECH.askPower); sound.play('whistle');
+      plus('askPower');
       mate.task = 'go'; mate.path = PANEL_ROUTE[job].map((p) => ({ ...p }));
       if (J) { consume('drum'); J.onPower(); }             // 作業③：ドラムは、縁の水のかからない所に置く
       refresh();
@@ -690,6 +748,7 @@ async function boot() {
       const r = cut.begin({ powered });
       if (r.note) { note(r.note); return; }
       if (r.mistake) { await wrong(r.mistake); return; }
+      if (r.ok) plus('sawCheck');
       sound.play('click'); refresh();
       return;
     }
@@ -729,7 +788,9 @@ async function boot() {
       return;
     }
     if (event === 'handsOff') {
+      if (handsClear) return;
       ui.bubble('player', T.SPEECH.handsOff);
+      plus('handsOff');
       setTimeout(() => { handsClear = true; hands = HANDS_CLEAR; ui.bubble('partner', T.SPEECH.handsOffOk); refresh(); }, 700);
       return;
     }
@@ -805,6 +866,8 @@ async function boot() {
     const live = s !== 'intro' && s !== 'result';
     ui.setStep(J && s === 'j_work' ? J.label() : mode === 'work' ? (phaseLabel() || T.STEP_LABEL_WORK[s] || T.STEP_LABEL[s]) : mode === 'cut' ? (cutLabel() || T.STEP_LABEL[s]) : T.STEP_LABEL[s]);
     ui.setTools(live, live && s !== 's1_brief');
+    ui.setLives(live || flow.bad ? flow.lives : null, UNSAFE_LIMIT);
+    ui.setSafety(safety.score);
     ui.setChip(J ? (s === 'j_work' ? J.chip() : '') : live && ['s6_insert', 's7_hammer', 's8_back', 's8_batten', 's9_check', 's10_report'].includes(s) ? T.boardCount(flow.boardsDone, BOARDS_TOTAL) : '');
     const buttons = [];
     let panel = null;
@@ -1173,7 +1236,8 @@ async function boot() {
 
   if (debug) {
     window.__game = {
-      flow, walker, inventory, stash, worn, soil, view, cutView, ui, scene, input, sound, act, gap, seed, probe, done, checks, mate, battens, lap, old,
+      flow, walker, inventory, stash, worn, soil, view, cutView, ui, scene, input, sound, act, gap, seed, probe, done, checks, mate, battens, lap, old, safety, guideView,
+      get guide() { return guide; },
       models: { worker: !!models.worker, hoe: !!models.hoe, tools: models.tools.size },
       get fit() { return fit; }, get cut() { return cut; }, get powered() { return powered; }, get mode() { return mode; }, get hand() { return hand; }, get elapsed() { return elapsed; },
       get busy() { return busy || ui.paused; }, get result() { return lastResult; }, get draws() { return scene.drawCalls(); }, get tbmAsk() { return tbmAsk; },
@@ -1231,7 +1295,9 @@ async function boot() {
         // 安全通路のバーをまたいだ：不安全行動。またぐ前の所へ戻して、止める
         if (crossesBar(stepFrom, walker.pos)) { walker.set(stepFrom.x, stepFrom.z); wrong('overBar'); }
         // 車両通路：手前で止まって左右を確かめずに入ると、ダンプと接触する
-        if (crossing.update(walker.pos, walker.moving, dt).hit && flow.state !== 'result') dumpHit();
+        const cross = crossing.update(walker.pos, walker.moving, dt);
+        if (cross.hit && flow.state !== 'result') dumpHit();
+        else if (cross.safe) plus('cross');          // 一旦停止して、左右を確かめてから渡り始めた
         const ck = (crossing.canCheck ? 'c' : '-') + (crossing.right ? 'r' : '-') + (crossing.left ? 'l' : '-');
         if (ck !== crossKey) { crossKey = ck; refresh(); }
         const zone = zoneOf(walker.pos.x, walker.pos.z);
@@ -1328,6 +1394,7 @@ async function boot() {
         g.mat.opacity = hit ? 0.6 : on ? 0.72 : 0.4; g.mat.color.setHex(hit ? 0xd8281e : on ? 0xf6c21c : 0xffffff);
       }
       if (vanDoor) { vanState.open += (vanState.target - vanState.open) * Math.min(1, dt * 5); vanDoor.rotation.x = VAN_DOOR_OPEN * vanState.open; }
+      updateGuide(dt, live && mode === 'walk' && !busy && !ui.panel);
       view.syncSoil();
       view.update(dt);
       cutView.sync(cut, { powered }, dt);

@@ -6,6 +6,8 @@ import * as T from './text.js';
 import { PIT, HOE, BLOCKS, BM_STAKE } from './world.js';
 import { soilTexture } from './textures.js';
 import { createLevel, readout, hoeStand, POINTS, LANE, BENCH, TOL, ZONE_LENGTH, MOVE_SECONDS } from './level.js';
+import { levelPlace } from './guide.js';
+import { NODES } from './route.js';
 
 const FLOOR = -PIT.depth;
 const BEAM = FLOOR + 1.27;            // 回転レーザーの光の高さ
@@ -138,6 +140,14 @@ export function createLevelJob(env) {
       return T.GRADE_STEP[level.step];
     },
     chip: () => (level.calibrated ? level.points.filter(settled).length + '／' + level.points.length + ' 区画' : ''),
+    // ガイドの行き先。回転レーザーを据える所は、自分で選ぶ（掘削の底へ下りる所までを出す）
+    guide() {
+      const where = levelPlace(level.step);
+      if (!where) return null;
+      if (where === 'laser') return inPit() ? null : { point: { x: NODES.stairFoot.x, z: NODES.stairFoot.z, level: 'pit' } };
+      if (where === 'point') { const p = cur(); return { point: { x: p.x, z: p.z, level: 'pit' } }; }
+      return { place: where };
+    },
 
     walkButtons(near) {
       const b = [];
@@ -218,6 +228,7 @@ export function createLevelJob(env) {
         if (r.ok) { sound.play('ack'); lowerStaff(); }
       } else if (event === 'j:stop') {
         if (!level.signalStop().ok) return;
+        env.safe('sigStop');
         ui.bubble('player', T.SPEECH.stop); sound.play('whistle'); env.player.setPose('raise');
         setTimeout(() => env.player.setPose(staffAt === null ? null : 'work'), 900);
       } else if (event === 'j:go') {
@@ -227,6 +238,7 @@ export function createLevelJob(env) {
         if (r.mistake) { await env.wrong(r.mistake); return; }
         if (r.note) { env.note(r.note); return; }
         if (!r.ok) return;
+        env.safe('sigGo');
         ui.bubble('player', r.again ? T.SPEECH.more(cm) : T.SPEECH.next); sound.play('whistle'); env.player.setPose('raise');
         setTimeout(() => { env.player.setPose(null); ui.bubble('hoe', r.again ? T.SPEECH.moreOk : T.SPEECH.nextOk); sound.play('ack'); }, env.fast ? 100 : 800);
       }

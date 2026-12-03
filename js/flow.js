@@ -32,7 +32,7 @@ export const UNSAFE_LIMIT = 3;
 export const BAD_ENDS = ['fall', 'expelled', 'ejected', 'kickback', 'hit'];      // hit：車両通路でダンプと接触
 
 // その操作に要る道具（どれか1つあればよい）
-const NEEDS = {
+export const NEEDS = {
   measure: ['scale'],
   scrape: ['dobera'],
   dig: ['kensaki', 'kaku', 'tsuruhashi'],
@@ -77,6 +77,8 @@ export function createFlow(ctx) {
     mistakeLog: [],
     get row() { return flow.boardsDone; },
     get unsafe() { return flow.mistakeLog.filter((m) => UNSAFE.includes(m)).length; },   // 不安全行動の回数
+    // ライフ（はじめは3）。不安全行動のたびに1つ減り、0で退場。労災事故・現場退場で終わったときも0
+    get lives() { return flow.bad ? 0 : Math.max(0, UNSAFE_LIMIT - flow.unsafe); },
     lacks(action) {
       const list = NEEDS[action];
       return list.some((id) => ctx.has(id)) ? null : list[0];

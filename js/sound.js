@@ -149,6 +149,9 @@ export function createSound(AudioCtor) {
       tone({ frequency: 310, seconds: 0.05, type: 'triangle', gain: 0.12 });
     } else if (name === 'hollow') {           // 裏に空洞があるときの、軽い音
       tone({ frequency: 420, seconds: 0.22, type: 'sine', gain: 0.22, slideTo: 300 });
+    } else if (name === 'plus') {             // 安全スコアが増えた：明るい2音
+      tone({ frequency: 988, seconds: 0.11, type: 'triangle', gain: 0.16 });
+      tone({ frequency: 1319, seconds: 0.24, type: 'triangle', gain: 0.16, at: 0.1 });
     } else if (name === 'mistake') {
       tone({ frequency: 170, seconds: 0.38, type: 'sawtooth', gain: 0.16, slideTo: 120 });
     } else if (name === 'result') {
